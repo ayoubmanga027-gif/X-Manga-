@@ -635,7 +635,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const lang: AppLanguage =
     preferences.languagePref === 'auto' ? detectedLang : preferences.languagePref;
   const dir: 'rtl' | 'ltr' = lang === 'ar' ? 'rtl' : 'ltr';
-  const localeFileUrl = `/locales/${lang}.json`;
+  const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  const localeFileUrl = `${baseUrl}/locales/${lang}.json`;
 
   const [dicts, setDicts] = useState<Record<AppLanguage, TranslationDict>>({
     ar: FALLBACK_AR,
@@ -719,7 +720,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const loadLocaleFile = useCallback(async (targetLang: AppLanguage): Promise<boolean> => {
     setLocaleStatus('loading');
     try {
-      const res = await fetch(`/locales/${targetLang}.json`, { cache: 'no-cache' });
+      const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+      const res = await fetch(`${baseUrl}/locales/${targetLang}.json`, { cache: 'no-cache' });
       if (!res.ok) throw new Error('Locale fetch failed');
       const parsed = (await res.json()) as Partial<TranslationDict>;
       if (!parsed || !parsed.nav || !parsed.drawer || !parsed.meta) {

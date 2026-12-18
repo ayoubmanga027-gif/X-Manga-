@@ -68,7 +68,10 @@ export function sanitizeMediaSrc(url: string | undefined | null): string | null 
   if (!url) return null;
   const trimmed = url.trim();
   if (!isSafeMediaUrl(trimmed)) return null;
-  if (BUNDLED_ASSET_REGEX.test(trimmed)) return trimmed;
+  if (BUNDLED_ASSET_REGEX.test(trimmed)) {
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+    return `${base}${trimmed}`;
+  }
   return sanitizeExternalHref(trimmed);
 }
 
