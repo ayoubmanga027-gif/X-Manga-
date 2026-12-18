@@ -27,17 +27,20 @@ import {
   Bookmark,
   BookOpen,
   BookmarkX,
+  Clock,
   FileText,
-  LogIn,
   LogOut,
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { AdButtonsBar } from './components/AdButtonsBar';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ChapterReader } from './components/ChapterReader';
+import { GoogleIcon } from './components/GoogleIcon';
 import { MangaCard } from './components/MangaCard';
 import { MangaDetailView } from './components/MangaDetailView';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -73,6 +76,15 @@ import {
   normalizeManga,
   normalizeUserProfile,
 } from './utils/normalize';
+import {
+  clearAllReadingHistory,
+  getSortedReadingHistory,
+  loadReadingHistory,
+  ReadingHistoryEntry,
+  ReadingHistoryMap,
+  removeHistoryEntry,
+  upsertReadingProgress,
+} from './utils/readingHistory';
 import {
   ADMIN_ROOT_EMAIL,
   BLUEPRINT_LIMITS,
@@ -112,6 +124,9 @@ export default function App() {
   const [userReactions, setUserReactions] = useState<Record<string, ReactionType>>({});
   const [userRatings, setUserRatings] = useState<Record<string, number>>({});
   const [bookmarkedIds, setBookmarkedIds] = useState<Record<string, boolean>>({});
+  const [readingHistory, setReadingHistory] = useState<ReadingHistoryMap>(() =>
+    loadReadingHistory()
+  );
   const viewedChaptersRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((msg: string) => {
@@ -158,12 +173,28 @@ export default function App() {
       }
 
       const userPath = `users/${user.uid}`;
+      const isRootAdmin =
+        Boolean(user.emailVerified) &&
+        (user.email || '').trim().toLowerCase() === ADMIN_ROOT_EMAIL.toLowerCase();
+      const safePhoto = isOptionalSafeExternalUrl(user.photoURL || '')
+        ? user.photoURL || ''
+        : '';
+      const fallbackProfile: UserProfile = {
+        uid: user.uid,
+        displayName:
+          clampText(
+            user.displayName || user.email?.split('@')[0] || 'قارئ',
+            BLUEPRINT_LIMITS.displayNameMax
+          ) || 'قارئ',
+        email: user.email || '',
+        photoUrl: safePhoto,
+        role: isRootAdmin ? 'admin' : 'reader',
+        status: 'active',
+      };
+
       try {
         const userRef = doc(db, 'users', user.uid);
         const snap = await getDoc(userRef);
-        const isRootAdmin =
-          Boolean(user.emailVerified) &&
-          (user.email || '').trim().toLowerCase() === ADMIN_ROOT_EMAIL.toLowerCase();
 
         if (snap.exists()) {
           const normalized = normalizeUserProfile(
@@ -183,38 +214,28 @@ export default function App() {
               normalized.role = 'admin';
               normalized.status = 'active';
             } catch {
-              // Root admin still recognized via email claim
+              normalized.role = 'admin';
+              normalized.status = 'active';
             }
           }
           setUserProfile(normalized);
         } else {
-          const safePhoto = isOptionalSafeExternalUrl(user.photoURL || '')
-            ? user.photoURL || ''
-            : '';
-          const newProfile: UserProfile = {
-            uid: user.uid,
-            displayName:
-              clampText(
-                user.displayName || user.email?.split('@')[0] || 'قارئ',
-                BLUEPRINT_LIMITS.displayNameMax
-              ) || 'قارئ',
-            email: user.email || '',
-            photoUrl: safePhoto,
-            role: isRootAdmin ? 'admin' : 'reader',
-            status: 'active',
-          };
           if (user.emailVerified) {
             await setDoc(userRef, {
-              ...newProfile,
+              ...fallbackProfile,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
-          setUserProfile(newProfile);
+          setUserProfile(fallbackProfile);
         }
       } catch (err) {
-        const readable = reportFirestoreError(err, OperationType.WRITE, userPath, langRef.current);
-        showToast(readable);
+        setUserProfile(fallbackProfile);
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (!msg.includes('offline') && !msg.includes('unavailable')) {
+          const readable = reportFirestoreError(err, OperationType.WRITE, userPath, langRef.current);
+          showToast(readable);
+        }
       } finally {
         setAuthReady(true);
       }
@@ -239,6 +260,13 @@ export default function App() {
       }
     } catch (err) {
       const readable = reportFirestoreError(err, OperationType.LIST, 'mangas', langRef.current);
+      setMangas((prev) => {
+        if (prev.length === 0) {
+          setIsSeedPreview(true);
+          return INITIAL_MANGAS.map((m) => ({ ...m }));
+        }
+        return prev;
+      });
       showToast(readable);
     } finally {
       setMangasLoading(false);
@@ -264,6 +292,15 @@ export default function App() {
       }
     }
     void loadSettings();
+
+    const handleOnline = () => {
+      void fetchMangas();
+      void loadSettings();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
   }, [fetchMangas]);
 
   // 3. Load signed-in user's bookmarks, reactions, and 5-star ratings
@@ -350,8 +387,10 @@ export default function App() {
           ? String((err as { code?: unknown }).code)
           : '';
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment') &&
+        typeof window !== 'undefined' &&
+        window.self === window.top
       ) {
         try {
           await signInWithRedirect(auth, googleProvider);
@@ -363,6 +402,18 @@ export default function App() {
       console.error('Sign-in failed:', err);
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         showToast(isArabic ? 'تم إغلاق نافذة تسجيل الدخول.' : 'Sign-in popup was closed.');
+      } else if (code === 'auth/popup-blocked') {
+        showToast(
+          isArabic
+            ? 'المتصفح منع النافذة المنبثقة. الرجاء السماح بالنوافذ المنبثقة للموقع والمحاولة مجدداً.'
+            : 'Popup was blocked by your browser. Please allow popups for this site and try again.'
+        );
+      } else if (code === 'auth/user-disabled') {
+        showToast(
+          isArabic
+            ? 'تم تعطيل هذا الحساب في إعدادات المصادقة.'
+            : 'This account has been disabled.'
+        );
       } else if (code === 'auth/unauthorized-domain') {
         showToast(
           isArabic
@@ -639,12 +690,59 @@ export default function App() {
     }
   };
 
+  const handleChapterProgress = useCallback(
+    (
+      manga: MangaItem,
+      chapter: ChapterItem,
+      pageIndex: number,
+      totalPages: number,
+      progressPct: number
+    ) => {
+      setReadingHistory((prev) =>
+        upsertReadingProgress(prev, {
+          mangaId: manga.id,
+          mangaTitle: manga.title,
+          coverUrl: manga.coverUrl,
+          chapterId: chapter.id,
+          chapterNumber: chapter.number,
+          chapterTitle: chapter.title,
+          pageIndex,
+          totalPages,
+          progressPct,
+        })
+      );
+    },
+    []
+  );
+
   const handleOpenChapter = async (
     manga: MangaItem,
     chapter: ChapterItem,
     allChapters: ChapterItem[]
   ) => {
     setReadingState({ manga, chapter, allChapters });
+    const existing = readingHistory[manga.id];
+    const startPage =
+      existing && existing.chapterId === chapter.id ? existing.pageIndex : 0;
+    const total = Math.max(1, Array.isArray(chapter.pages) ? chapter.pages.length : 1);
+    const startPct =
+      existing && existing.chapterId === chapter.id
+        ? existing.progressPct
+        : Math.round((1 / total) * 100);
+    setReadingHistory((prev) =>
+      upsertReadingProgress(prev, {
+        mangaId: manga.id,
+        mangaTitle: manga.title,
+        coverUrl: manga.coverUrl,
+        chapterId: chapter.id,
+        chapterNumber: chapter.number,
+        chapterTitle: chapter.title,
+        pageIndex: startPage,
+        totalPages: total,
+        progressPct: startPct,
+      })
+    );
+
     const viewKey = `${manga.id}:${chapter.id}`;
     if (
       !isSeedPreview &&
@@ -684,7 +782,50 @@ export default function App() {
     }
   };
 
+  const handleContinueReading = async (entry: ReadingHistoryEntry) => {
+    const manga = mangas.find((m) => m.id === entry.mangaId);
+    if (!manga) {
+      showToast(isArabic ? 'لم يتم العثور على هذا العمل حالياً.' : 'Series not found.');
+      return;
+    }
+
+    if (isSeedPreview) {
+      const chs = INITIAL_CHAPTERS.filter((c) => c.mangaId === manga.id).map((c) => ({ ...c }));
+      const target = chs.find((c) => c.id === entry.chapterId) || chs[0];
+      if (target) {
+        void handleOpenChapter(manga, target, chs);
+      } else {
+        setSelectedManga(manga);
+      }
+      return;
+    }
+
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'mangas', manga.id, 'chapters'), orderBy('number', 'asc'), limit(100))
+      );
+      const chs = snap.docs.map((d) =>
+        normalizeChapter(d.id, manga.id, d.data() as Record<string, unknown>)
+      );
+      const target = chs.find((c) => c.id === entry.chapterId) || chs[0];
+      if (target) {
+        void handleOpenChapter(manga, target, chs);
+      } else {
+        setSelectedManga(manga);
+      }
+    } catch (err) {
+      const readable = reportFirestoreError(err, OperationType.LIST, `mangas/${manga.id}/chapters`);
+      showToast(readable);
+    }
+  };
+
   const handleReadFirstChapter = async (manga: MangaItem) => {
+    const entry = readingHistory[manga.id];
+    if (entry) {
+      await handleContinueReading(entry);
+      return;
+    }
+
     if (isSeedPreview) {
       const chs = INITIAL_CHAPTERS.filter((c) => c.mangaId === manga.id).map((c) => ({ ...c }));
       if (chs.length > 0) {
@@ -768,6 +909,12 @@ export default function App() {
     [selectedManga, mangas]
   );
 
+  const continueReadingItems = useMemo(() => {
+    return getSortedReadingHistory(readingHistory)
+      .filter((entry) => mangas.some((m) => m.id === entry.mangaId))
+      .slice(0, 4);
+  }, [readingHistory, mangas]);
+
   const selectTabAndReset = (tab: ActiveTab) => {
     setActiveTab(tab);
     setSelectedManga(null);
@@ -825,12 +972,20 @@ export default function App() {
             manga={readingState.manga}
             chapter={readingState.chapter}
             allChapters={readingState.allChapters}
+            initialPageIndex={
+              readingHistory[readingState.manga.id]?.chapterId === readingState.chapter.id
+                ? readingHistory[readingState.manga.id].pageIndex
+                : 0
+            }
             onClose={() => {
               setSelectedManga(readingState.manga);
               setReadingState(null);
             }}
             onSelectChapter={(ch) =>
               handleOpenChapter(readingState.manga, ch, readingState.allChapters)
+            }
+            onProgressChange={(ch, pageIdx, total, pct) =>
+              handleChapterProgress(readingState.manga, ch, pageIdx, total, pct)
             }
           />
         ) : activeSelectedManga ? (
@@ -844,6 +999,7 @@ export default function App() {
             buttonSettings={buttonSettings}
             focusCommentsInitially={focusComments}
             isSeedPreview={isSeedPreview}
+            readingEntry={readingHistory[activeSelectedManga.id] || null}
             onBack={() => {
               setSelectedManga(null);
               setFocusComments(false);
@@ -926,7 +1082,7 @@ export default function App() {
                     disabled={authLoading}
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold cursor-pointer"
                   >
-                    <LogIn className="w-4 h-4" />
+                    <GoogleIcon size="md" />
                     <span>{authLoading ? t.nav.signingIn : t.account.signInGoogle}</span>
                   </button>
                 </div>
@@ -935,13 +1091,13 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => selectTabAndReset('bookmarks')}
-                    className="flex items-center justify-between p-4 min-h-[52px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-sm font-semibold text-white cursor-pointer"
+                    className="flex items-center justify-between p-4 min-h-[52px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-sm font-semibold text-white transition-all cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
-                      <Bookmark className="w-4 h-4 text-rose-400" />
+                      <Bookmark className="w-4 h-4 text-blue-400" />
                       <span>{t.account.savedBookmarks}</span>
                     </span>
-                    <span className="font-mono-num text-xs text-zinc-400">
+                    <span className="font-mono-num text-xs text-blue-300">
                       {bookmarkedMangas.length}
                     </span>
                   </button>
@@ -949,7 +1105,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => selectTabAndReset('terms')}
-                    className="flex items-center justify-between p-4 min-h-[52px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-sm font-semibold text-white cursor-pointer"
+                    className="flex items-center justify-between p-4 min-h-[52px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-sm font-semibold text-white transition-all cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
                       <FileText className="w-4 h-4 text-blue-400" />
@@ -961,7 +1117,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => selectTabAndReset('admin')}
-                      className="sm:col-span-2 flex items-center justify-between p-4 min-h-[52px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-sm font-bold text-amber-300 cursor-pointer"
+                      className="sm:col-span-2 flex items-center justify-between p-4 min-h-[52px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-sm font-bold text-white shadow-sm shadow-blue-950/50 transition-all cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5">
                         <ShieldCheck className="w-5 h-5" />
@@ -975,9 +1131,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="sm:col-span-2 flex items-center justify-center gap-2 p-3.5 min-h-[46px] rounded-xl bg-zinc-900 hover:bg-rose-600/20 border border-zinc-800 hover:border-rose-500/40 text-sm font-semibold text-zinc-300 hover:text-rose-300 cursor-pointer"
+                    className="sm:col-span-2 flex items-center justify-center gap-2 p-3.5 min-h-[46px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-sm font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <LogOut className="w-4 h-4 text-blue-400" />
                     <span>{t.account.signOut}</span>
                   </button>
                 </div>
@@ -1001,9 +1157,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSignIn}
-                  className="px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer"
+                  disabled={authLoading}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-sm font-bold transition-all cursor-pointer disabled:opacity-60"
                 >
-                  {t.catalog.signInNow}
+                  <GoogleIcon size="sm" />
+                  <span>{authLoading ? t.nav.signingIn : t.catalog.signInNow}</span>
                 </button>
               </div>
             ) : bookmarkedMangas.length === 0 ? (
@@ -1072,7 +1230,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => handleReadFirstChapter(featuredManga)}
-                        className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/60 transition-all cursor-pointer whitespace-nowrap"
                       >
                         <BookOpen className="w-4 h-4" />
                         <span>{heroReadLabel}</span>
@@ -1083,7 +1241,7 @@ export default function App() {
                           setSelectedManga(featuredManga);
                           setFocusComments(false);
                         }}
-                        className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-sm font-semibold transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#07090F]/95 hover:bg-blue-950/70 border border-zinc-700 hover:border-blue-500/70 text-zinc-100 hover:text-white text-sm font-semibold transition-all cursor-pointer whitespace-nowrap"
                       >
                         <span>{heroDetailsLabel}</span>
                       </button>
@@ -1091,7 +1249,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setActiveTab('admin')}
-                          className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-zinc-950/90 hover:bg-zinc-900 border border-amber-500/40 text-amber-300 text-sm font-semibold transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#07090F]/95 hover:bg-blue-950/70 border border-blue-500/60 text-blue-300 hover:text-white text-sm font-bold transition-all cursor-pointer whitespace-nowrap"
                         >
                           <ShieldCheck className="w-4 h-4" />
                           <span>{t.hero.adminPanel}</span>
@@ -1099,6 +1257,115 @@ export default function App() {
                       )}
                     </div>
                   </div>
+                </div>
+              </section>
+            )}
+
+            {/* Continue Reading Shelf (Reading History) */}
+            {activeTab === 'home' && continueReadingItems.length > 0 && (
+              <section className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-blue-400 shrink-0" />
+                    <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
+                      {isArabic ? 'تابع القراءة' : 'Continue Reading'}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReadingHistory(clearAllReadingHistory());
+                      showToast(
+                        isArabic ? 'تم مسح سجل القراءة.' : 'Reading history cleared.'
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-300 hover:text-white transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-blue-400" />
+                    <span>{isArabic ? 'مسح السجل' : 'Clear History'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {continueReadingItems.map((entry) => {
+                    const sourceManga = mangas.find((m) => m.id === entry.mangaId);
+                    const localized = sourceManga ? localizeManga(sourceManga, lang) : null;
+                    const displayTitle = localized?.title || entry.mangaTitle;
+                    const displayCover = localized?.coverUrl || entry.coverUrl;
+                    return (
+                      <div
+                        key={entry.mangaId}
+                        className="group bg-[#121216] border border-zinc-800 hover:border-blue-500/60 rounded-2xl p-3 flex items-center gap-3 transition-all"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleContinueReading(entry)}
+                          className="w-16 h-22 rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 shrink-0 cursor-pointer"
+                        >
+                          <SafeImage
+                            src={displayCover}
+                            alt={displayTitle}
+                            fallbackTitle={displayTitle}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (sourceManga) {
+                                  setSelectedManga(sourceManga);
+                                  setFocusComments(false);
+                                }
+                              }}
+                              className="font-display text-sm font-bold text-white hover:text-blue-400 truncate text-start cursor-pointer"
+                            >
+                              {displayTitle}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={isArabic ? 'إزالة من السجل' : 'Remove from history'}
+                              onClick={() =>
+                                setReadingHistory((prev) => removeHistoryEntry(prev, entry.mangaId))
+                              }
+                              className="p-1 rounded-lg text-zinc-500 hover:text-white hover:bg-blue-950/60 transition-colors cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {t.detail.chapterLabel}{' '}
+                              <span className="font-mono-num text-zinc-200 font-bold">
+                                {entry.chapterNumber}
+                              </span>
+                            </span>
+                            <span className="font-mono-num text-blue-400 font-bold shrink-0">
+                              {entry.progressPct}%
+                            </span>
+                          </div>
+
+                          <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
+                            <div
+                              className="h-full bg-blue-500 rounded-full transition-all"
+                              style={{ width: `${entry.progressPct}%` }}
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleContinueReading(entry)}
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>{isArabic ? 'متابعة' : 'Continue'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -1114,10 +1381,10 @@ export default function App() {
                         key={g}
                         type="button"
                         onClick={() => setSelectedGenre(g)}
-                        className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-[#121216] border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700'
+                            ? 'bg-blue-600 border-blue-500 text-white shadow-sm shadow-blue-950/50'
+                            : 'bg-[#07090F] border-zinc-800 text-zinc-300 hover:text-white hover:border-blue-500/60 hover:bg-blue-950/40'
                         }`}
                       >
                         {translateGenre(g)}
@@ -1139,7 +1406,7 @@ export default function App() {
                     placeholder={t.catalog.searchPlaceholder}
                     className={`w-full min-h-[42px] ${
                       isArabic ? 'pr-10 pl-4' : 'pl-10 pr-4'
-                    } rounded-xl bg-[#121216] border border-zinc-800 focus:border-rose-500 focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500`}
+                    } rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500`}
                   />
                 </div>
               </div>

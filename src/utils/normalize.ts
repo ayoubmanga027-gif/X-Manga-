@@ -62,7 +62,7 @@ export function normalizeManga(id: string, raw: Record<string, unknown> | undefi
     tags,
     status,
     featured: Boolean(data.featured),
-    allowComments: data.allowComments !== false,
+    allowComments: false,
     allowRatings: data.allowRatings !== false,
     watermarkEnabled: data.watermarkEnabled !== false,
     watermarkText: safeString(data.watermarkText).trim() || 'X-Manga',

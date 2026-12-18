@@ -33,11 +33,11 @@ export function MangaCard({
   const workTypeLabel = t.status[manga.workType] ?? t.status.manga;
 
   return (
-    <article className="flex flex-col bg-[#121216] border border-zinc-800/90 rounded-2xl overflow-hidden transition-transform duration-150 hover:-translate-y-0.5 hover:border-zinc-700">
+    <article className="flex flex-col bg-[#101218] border border-zinc-800/90 rounded-2xl overflow-hidden transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-500/50">
       <button
         type="button"
         onClick={() => onOpenDetail(manga, false)}
-        className="group relative aspect-[3/4] w-full overflow-hidden bg-zinc-950 text-start cursor-pointer"
+        className="group relative aspect-[3/4] w-full overflow-hidden bg-[#07090F] text-start cursor-pointer"
       >
         <SafeImage
           src={manga.coverUrl}
@@ -53,7 +53,7 @@ export function MangaCard({
             {manga.watermarkText || 'X-Manga'}
           </span>
         )}
-        <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#121216] via-[#121216]/60 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#101218] via-[#101218]/60 to-transparent" />
       </button>
 
       <div className={`flex-1 ${preferences.compactCards ? 'p-3 space-y-1.5' : 'p-4 space-y-2'}`}>
@@ -79,7 +79,7 @@ export function MangaCard({
           onClick={() => onOpenDetail(manga, false)}
           className={`block w-full ${isArabic ? 'text-right' : 'text-left'} cursor-pointer`}
         >
-          <h3 className="font-display text-base font-bold text-white hover:text-rose-400 transition-colors line-clamp-1">
+          <h3 className="font-display text-base font-bold text-white hover:text-blue-400 transition-colors line-clamp-1">
             {manga.title}
           </h3>
         </button>

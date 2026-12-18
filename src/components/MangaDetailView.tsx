@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
@@ -11,7 +11,7 @@ import {
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
-import { ArrowLeft, ArrowRight, BookOpen, Flag, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Flag, Lock, Trash2 } from 'lucide-react';
 import { db, OperationType, reportFirestoreError } from '../firebase';
 import { localizeChapter, localizeManga, translateTag } from '../i18n/catalogTranslations';
 import { useI18n } from '../i18n/I18nContext';
@@ -26,6 +26,7 @@ import {
   UserProfile,
 } from '../types';
 import { normalizeChapter, normalizeComment } from '../utils/normalize';
+import { ReadingHistoryEntry } from '../utils/readingHistory';
 import { BLUEPRINT_LIMITS, clampText, generateSafeId, isOptionalSafeExternalUrl } from '../utils/security';
 import { FacebookActionBar } from './FacebookActionBar';
 import { SafeImage } from './SafeImage';
@@ -41,6 +42,7 @@ interface MangaDetailViewProps {
   buttonSettings: ButtonSettings;
   focusCommentsInitially?: boolean;
   isSeedPreview: boolean;
+  readingEntry?: ReadingHistoryEntry | null;
   onBack: () => void;
   onReadChapter: (chapter: ChapterItem, allChapters: ChapterItem[]) => void;
   onReact: (manga: MangaItem, reaction: ReactionType) => void;
@@ -72,6 +74,7 @@ export function MangaDetailView({
   buttonSettings,
   focusCommentsInitially = false,
   isSeedPreview,
+  readingEntry = null,
   onBack,
   onReadChapter,
   onReact,
@@ -97,8 +100,6 @@ export function MangaDetailView({
   const [comments, setComments] = useState<MangaComment[]>([]);
   const [commentsCount, setCommentsCount] = useState(0);
   const [commentsLoading, setCommentsLoading] = useState(true);
-  const [commentText, setCommentText] = useState('');
-  const [submittingComment, setSubmittingComment] = useState(false);
   const [ratingPending, setRatingPending] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
@@ -192,75 +193,7 @@ export function MangaDetailView({
     }
   }, [focusCommentsInitially]);
 
-  const handleSubmitComment = async (e: FormEvent) => {
-    e.preventDefault();
-    setCommentError(null);
-
-    if (!manga.allowComments) {
-      setCommentError(
-        isArabic
-          ? 'التعليقات معطلة لهذا العمل من قبل الإدارة.'
-          : 'Comments are disabled for this series by the administrator.'
-      );
-      return;
-    }
-    if (!userProfile) {
-      onSignInPrompt();
-      return;
-    }
-    if (userProfile.status === 'banned') {
-      setCommentError(
-        isArabic
-          ? 'حسابك محظور حالياً من إضافة التعليقات.'
-          : 'Your account is currently banned from posting comments.'
-      );
-      return;
-    }
-    if (isSeedPreview) {
-      setCommentError(
-        isArabic
-          ? 'هذه معاينة أولية؛ يجب تهيئة المكتبة من لوحة التحكم أولاً لتفعيل التعليقات.'
-          : 'This is a preview library; initialize it from the dashboard first to enable comments.'
-      );
-      return;
-    }
-
-    const clean = clampText(commentText, BLUEPRINT_LIMITS.commentMax);
-    if (!clean) {
-      setCommentError(
-        isArabic ? 'يرجى كتابة تعليق قبل الإرسال.' : 'Please write a comment before submitting.'
-      );
-      return;
-    }
-
-    setSubmittingComment(true);
-    const commentsPath = `mangas/${manga.id}/comments`;
-    try {
-      const commentId = generateSafeId('cm');
-      const safePhoto = isOptionalSafeExternalUrl(userProfile.photoUrl || '')
-        ? userProfile.photoUrl || ''
-        : '';
-      const payload = {
-        id: commentId,
-        mangaId: manga.id,
-        userId: userProfile.uid,
-        authorName:
-          clampText(userProfile.displayName, BLUEPRINT_LIMITS.displayNameMax) ||
-          (isArabic ? 'قارئ' : 'Reader'),
-        authorPhoto: safePhoto,
-        text: clean,
-        createdAt: serverTimestamp(),
-      };
-      await setDoc(doc(db, commentsPath, commentId), payload);
-      setComments((prev) => [{ ...payload, createdAt: new Date() }, ...prev]);
-      setCommentsCount((c) => c + 1);
-      setCommentText('');
-    } catch (err) {
-      setCommentError(reportFirestoreError(err, OperationType.CREATE, commentsPath, lang));
-    } finally {
-      setSubmittingComment(false);
-    }
-  };
+  // Comments are permanently locked across all series
 
   const handleDeleteComment = async (commentId: string) => {
     if (!userProfile) return;
@@ -363,9 +296,9 @@ export function MangaDetailView({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 text-sm font-medium transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-sm font-semibold transition-all cursor-pointer"
         >
-          <BackIcon className="w-4 h-4" />
+          <BackIcon className="w-4 h-4 text-blue-400" />
           <span>{t.detail.backToLibrary}</span>
         </button>
       </div>
@@ -458,20 +391,32 @@ export function MangaDetailView({
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              {chapters.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onReadChapter(chapters[0], chapters)}
-                  className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4" />
-                  <span>
-                    {readHeroLabel} — {t.detail.chapterLabel} {chapters[0].number}
-                  </span>
-                </button>
-              )}
+              {chapters.length > 0 && (() => {
+                const resumeChapter = readingEntry
+                  ? chapters.find((c) => c.id === readingEntry.chapterId) || chapters[0]
+                  : chapters[0];
+                const isResuming = Boolean(
+                  readingEntry && resumeChapter.id === readingEntry.chapterId
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onReadChapter(resumeChapter, chapters)}
+                    className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/50 transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>
+                      {isResuming
+                        ? isArabic
+                          ? `متابعة الفصل ${resumeChapter.number}`
+                          : `Continue Chapter ${resumeChapter.number}`
+                        : `${readHeroLabel} — ${t.detail.chapterLabel} ${resumeChapter.number}`}
+                    </span>
+                  </button>
+                );
+              })()}
               {shareCopied && (
-                <span className="text-xs font-medium text-emerald-400">{t.detail.linkCopied}</span>
+                <span className="text-xs font-medium text-blue-400">{t.detail.linkCopied}</span>
               )}
             </div>
           </div>
@@ -519,30 +464,54 @@ export function MangaDetailView({
           <div className="divide-y divide-zinc-800/80">
             {chapters.map((rawChapter) => {
               const chapter = localizeChapter(rawChapter, lang);
+              const isRead = Boolean(readingEntry?.readChapterIds.includes(rawChapter.id));
+              const isLastRead = readingEntry?.chapterId === rawChapter.id;
               return (
                 <button
                   key={chapter.id}
                   type="button"
                   onClick={() => onReadChapter(rawChapter, chapters)}
-                  className="w-full flex items-center justify-between gap-4 py-3.5 px-3 min-h-[52px] hover:bg-zinc-900/90 rounded-xl transition-colors text-start cursor-pointer"
+                  className={`w-full flex items-center justify-between gap-4 py-3.5 px-3 min-h-[52px] rounded-xl transition-colors text-start cursor-pointer ${
+                    isLastRead
+                      ? 'bg-blue-950/35 hover:bg-blue-950/55 border border-blue-500/40 my-1'
+                      : 'hover:bg-blue-950/40'
+                  }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono-num text-sm font-bold text-rose-400 shrink-0">
+                    <span className="font-mono-num text-sm font-bold text-blue-400 shrink-0">
                       #{chapter.number}
                     </span>
                     <span className="text-sm font-medium text-zinc-100 truncate">
                       {chapter.title}
                     </span>
+                    {isRead && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600/20 border border-blue-500/40 text-[10px] font-bold text-blue-300 shrink-0 whitespace-nowrap">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>
+                          {isLastRead && readingEntry
+                            ? isArabic
+                              ? `آخر قراءة (${readingEntry.progressPct}%)`
+                              : `Last (${readingEntry.progressPct}%)`
+                            : isArabic
+                            ? 'مقروء'
+                            : 'Read'}
+                        </span>
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 sm:gap-4 shrink-0 text-xs text-zinc-400">
-                    <span className="font-mono-num">
+                    <span className="font-mono-num hidden sm:inline">
                       {(chapter.viewsCount || 0).toLocaleString('en-US')} {t.catalog.viewsShort}
                     </span>
-                    <span aria-hidden="true">·</span>
+                    <span aria-hidden="true" className="hidden sm:inline">
+                      ·
+                    </span>
                     <span className="font-mono-num">
                       {chapter.pages.length} {t.detail.pageSingle}
                     </span>
-                    <span className="text-rose-400 font-semibold">{readChapterBtnLabel}</span>
+                    <span className="text-blue-400 font-bold">
+                      {isLastRead ? (isArabic ? 'متابعة' : 'Resume') : readChapterBtnLabel}
+                    </span>
                   </div>
                 </button>
               );
@@ -551,48 +520,32 @@ export function MangaDetailView({
         )}
       </section>
 
-      {/* Comments Section */}
+      {/* Comments Section (Permanently Locked) */}
       <section
         ref={commentsSectionRef}
         className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5"
       >
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-          <h2 className="font-display text-lg font-bold text-white">{t.detail.readerComments}</h2>
-          <span className="font-mono-num text-xs text-zinc-400">
-            {commentsCount} {t.detail.commentSingle}
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-blue-400 shrink-0" />
+            <h2 className="font-display text-lg font-bold text-white">{t.detail.readerComments}</h2>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#07090F] border border-blue-500/30 font-mono-num text-xs font-semibold text-blue-300">
+            <Lock className="w-3 h-3" />
+            <span>{isArabic ? 'التعليقات مقفولة' : 'Comments Locked'}</span>
           </span>
         </div>
 
-        {!manga.allowComments ? (
-          <p className="text-sm text-zinc-500 py-3">{t.detail.commentsDisabled}</p>
-        ) : (
-          <form onSubmit={handleSubmitComment} className="space-y-3">
-            <div className="flex gap-3">
-              <input
-                type="text"
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                maxLength={BLUEPRINT_LIMITS.commentMax}
-                placeholder={
-                  userProfile
-                    ? t.detail.commentPlaceholderSignedIn
-                    : t.detail.commentPlaceholderSignedOut
-                }
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 focus:border-rose-500 focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500"
-              />
-              <button
-                type="submit"
-                disabled={submittingComment}
-                className="inline-flex items-center justify-center gap-2 px-5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <Send className="w-4 h-4" />
-                <span>{submittingComment ? t.detail.publishing : t.detail.publish}</span>
-              </button>
-            </div>
-            {commentError && <p className="text-xs text-rose-400">{commentError}</p>}
-            {reportNotice && <p className="text-xs text-emerald-400">{reportNotice}</p>}
-          </form>
-        )}
+        <div className="flex items-center gap-3 p-4 rounded-xl bg-[#07090F] border border-zinc-800 text-sm text-zinc-300">
+          <Lock className="w-4 h-4 text-blue-400 shrink-0" />
+          <span>
+            {isArabic
+              ? 'التعليقات مقفولة دائماً على جميع الأعمال.'
+              : 'Comments are permanently locked on all series.'}
+          </span>
+        </div>
+        {commentError && <p className="text-xs text-rose-400">{commentError}</p>}
+        {reportNotice && <p className="text-xs text-blue-400">{reportNotice}</p>}
 
         {commentsLoading ? (
           <div className="space-y-2">
@@ -626,12 +579,12 @@ export function MangaDetailView({
                           disabled={alreadyReported}
                           onClick={() => handleOpenReport(cm.id)}
                           title={alreadyReported ? t.detail.reported : t.detail.report}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 ${
                             isReporting
-                              ? 'bg-amber-500/20 text-amber-300'
+                              ? 'bg-blue-600 border-blue-500 text-white'
                               : alreadyReported
-                              ? 'text-emerald-400'
-                              : 'text-zinc-400 hover:text-amber-400 hover:bg-zinc-800'
+                              ? 'bg-blue-600/20 border-blue-500/40 text-blue-300'
+                              : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                           }`}
                         >
                           <Flag className="w-3.5 h-3.5" />
@@ -643,7 +596,7 @@ export function MangaDetailView({
                           type="button"
                           onClick={() => handleDeleteComment(cm.id)}
                           title={t.detail.deleteComment}
-                          className="p-2 min-w-[36px] min-h-[36px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 transition-colors shrink-0 cursor-pointer"
+                          className="p-2 min-w-[36px] min-h-[36px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-zinc-400 hover:text-blue-300 transition-all shrink-0 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -653,7 +606,7 @@ export function MangaDetailView({
 
                   {isReporting && (
                     <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 space-y-2.5">
-                      <div className="text-xs font-semibold text-amber-300">
+                      <div className="text-xs font-semibold text-blue-300">
                         {t.detail.reportHeader}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -690,14 +643,14 @@ export function MangaDetailView({
                           type="button"
                           disabled={submittingReport}
                           onClick={() => handleSubmitReport(cm)}
-                          className="px-3.5 py-1.5 min-h-[34px] rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold cursor-pointer disabled:opacity-60"
+                          className="px-4 py-1.5 min-h-[36px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
                         >
                           {submittingReport ? t.detail.sendingReport : t.detail.sendReport}
                         </button>
                         <button
                           type="button"
                           onClick={() => setReportingCommentId(null)}
-                          className="px-3 py-1.5 min-h-[34px] rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-400 cursor-pointer"
+                          className="px-3.5 py-1.5 min-h-[36px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-300 hover:text-white transition-all cursor-pointer"
                         >
                           {t.detail.cancel}
                         </button>

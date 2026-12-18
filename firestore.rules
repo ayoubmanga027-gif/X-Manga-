@@ -117,7 +117,7 @@ service cloud.firestore {
     function hasValidPages(pages) {
       return pages is list &&
         pages.size() >= 1 &&
-        pages.size() <= 60 &&
+        pages.size() <= 120 &&
         hasValidPagesSliceA(pages) &&
         isSafeMediaUrl(pages[pages.size() - 1]);
     }
@@ -556,12 +556,7 @@ service cloud.firestore {
         allow get: if isValidId(mangaId) && isValidId(commentId);
         allow list: if isValidId(mangaId);
 
-        allow create: if isValidId(mangaId) && isValidId(commentId) &&
-          isNotBanned() &&
-          isValidComment(incoming(), mangaId, commentId) &&
-          exists(/databases/$(database)/documents/mangas/$(mangaId)) &&
-          get(/databases/$(database)/documents/mangas/$(mangaId)).data.allowComments == true &&
-          incoming().createdAt == request.time;
+        allow create: if false;
 
         allow update: if false;
 

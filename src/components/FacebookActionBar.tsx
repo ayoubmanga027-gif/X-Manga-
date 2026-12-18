@@ -133,7 +133,7 @@ export function FacebookActionBar({
   return (
     <div
       ref={containerRef}
-      className="relative border-t border-zinc-800/90 bg-[#121216]"
+      className="relative border-t border-zinc-800/90 bg-[#07090F]"
       onMouseLeave={() => setShowPicker(false)}
     >
       {/* Facebook-style Reaction Picker Tray */}
@@ -141,7 +141,7 @@ export function FacebookActionBar({
         <div
           className={`absolute bottom-full ${
             isArabic ? 'right-2' : 'left-2'
-          } mb-1.5 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-zinc-700 shadow-xl`}
+          } mb-1.5 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#07090F] border border-blue-500/40 shadow-xl`}
           role="group"
           aria-label={t.actions.chooseReaction}
         >
@@ -151,7 +151,7 @@ export function FacebookActionBar({
               onReact('like');
               setShowPicker(false);
             }}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-blue-600/20 text-blue-400 text-xs font-semibold transition-transform hover:scale-105 cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#07090F] hover:bg-blue-600 text-blue-400 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
           >
             <ThumbsUp className="w-4 h-4 fill-current" />
             <span>{t.actions.like}</span>
@@ -162,7 +162,7 @@ export function FacebookActionBar({
               onReact('love');
               setShowPicker(false);
             }}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-rose-600/20 text-rose-400 text-xs font-semibold transition-transform hover:scale-105 cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#07090F] hover:bg-blue-600 text-blue-300 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
           >
             <Heart className="w-4 h-4 fill-current" />
             <span>{t.actions.love}</span>
@@ -173,7 +173,7 @@ export function FacebookActionBar({
               onReact('fire');
               setShowPicker(false);
             }}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-amber-600/20 text-amber-400 text-xs font-semibold transition-transform hover:scale-105 cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#07090F] hover:bg-blue-600 text-blue-300 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
           >
             <Flame className="w-4 h-4 fill-current" />
             <span>{t.actions.fire}</span>
@@ -184,7 +184,7 @@ export function FacebookActionBar({
       <div
         className={`grid ${gridColsClass} divide-x ${
           isArabic ? 'divide-x-reverse' : ''
-        } divide-zinc-800/80`}
+        } divide-zinc-800/90`}
       >
         {/* 1. Like / Reaction */}
         {buttonSettings.showLikeBtn && (
@@ -202,8 +202,8 @@ export function FacebookActionBar({
             title={t.actions.likeTitle}
             className={`flex items-center justify-center gap-1 sm:gap-1.5 min-h-[44px] px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
               activeMeta
-                ? `${activeMeta.color} bg-blue-600/10 hover:bg-blue-600/15`
-                : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white'
+                ? 'text-blue-300 bg-blue-600/20 hover:bg-blue-600/30'
+                : 'bg-[#07090F] text-zinc-200 hover:bg-blue-950/60 hover:text-white'
             }`}
           >
             {renderReactionIcon(userReaction)}
@@ -219,9 +219,9 @@ export function FacebookActionBar({
           <button
             type="button"
             onClick={onOpenComments}
-            className="flex items-center justify-center gap-1 sm:gap-1.5 min-h-[44px] px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold text-zinc-300 hover:bg-zinc-800/80 hover:text-white transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer"
+            className="flex items-center justify-center gap-1 sm:gap-1.5 min-h-[44px] px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold bg-[#07090F] text-zinc-200 hover:bg-blue-950/60 hover:text-white transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer"
           >
-            <MessageCircle className="w-4 h-4 shrink-0" />
+            <MessageCircle className="w-4 h-4 text-blue-400 shrink-0" />
             <span className="truncate">{commentLabel}</span>
             {typeof commentsCount === 'number' && !compact && (
               <span className="font-mono-num text-[11px] opacity-80">({commentsCount})</span>
@@ -236,11 +236,11 @@ export function FacebookActionBar({
             onClick={onToggleBookmark}
             className={`flex items-center justify-center gap-1 sm:gap-1.5 min-h-[44px] px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
               isBookmarked
-                ? 'text-rose-400 bg-rose-600/10 hover:bg-rose-600/15'
-                : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white'
+                ? 'text-blue-300 bg-blue-600/20 hover:bg-blue-600/30'
+                : 'bg-[#07090F] text-zinc-200 hover:bg-blue-950/60 hover:text-white'
             }`}
           >
-            <Bookmark className={`w-4 h-4 shrink-0 ${isBookmarked ? 'fill-current' : ''}`} />
+            <Bookmark className={`w-4 h-4 shrink-0 ${isBookmarked ? 'fill-current text-blue-400' : 'text-blue-400'}`} />
             <span className="truncate">{isBookmarked ? t.actions.saved : bookmarkLabel}</span>
           </button>
         )}
@@ -250,7 +250,7 @@ export function FacebookActionBar({
           <button
             type="button"
             onClick={onPrimaryAction}
-            className="flex items-center justify-center gap-1 sm:gap-1.5 min-h-[44px] px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold text-zinc-100 hover:bg-rose-600 hover:text-white transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer"
+            className="flex items-center justify-center gap-1 sm:gap-1.5 min-h-[44px] px-1.5 sm:px-2 text-[11px] sm:text-xs font-bold bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer"
           >
             {primaryMode === 'share' ? (
               <Share2 className="w-4 h-4 shrink-0" />

@@ -61,15 +61,15 @@ export function AdButtonsBar({ adSettings, previewMode = false }: AdButtonsBarPr
                 href={btn.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group flex items-center justify-between gap-2 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#18181B] hover:bg-rose-600 border border-zinc-700/80 hover:border-rose-500 text-zinc-100 hover:text-white text-sm font-semibold transition-all duration-150 active:scale-[0.98]"
+                className="group flex items-center justify-between gap-2 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#07090F] hover:bg-blue-600 active:bg-blue-700 border border-blue-500/40 hover:border-blue-400 text-zinc-100 hover:text-white text-sm font-bold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-[0.98]"
               >
                 <span className="truncate">{btn.label}</span>
-                <ExternalLink className="w-4 h-4 text-zinc-400 group-hover:text-white shrink-0" />
+                <ExternalLink className="w-4 h-4 text-blue-400 group-hover:text-white shrink-0" />
               </a>
             ) : (
               <div
                 key={index}
-                className="flex items-center justify-between gap-2 min-h-[48px] px-4 py-2.5 rounded-xl bg-zinc-900/60 border border-zinc-800 text-zinc-500 text-sm font-medium"
+                className="flex items-center justify-between gap-2 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#07090F]/60 border border-zinc-800 text-zinc-500 text-sm font-medium"
               >
                 <span className="truncate">{btn.label}</span>
                 <ExternalLink className="w-4 h-4 opacity-40 shrink-0" />

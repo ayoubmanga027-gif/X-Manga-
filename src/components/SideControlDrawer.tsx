@@ -12,7 +12,6 @@ import {
   Hash,
   Home,
   LayoutGrid,
-  LogIn,
   LogOut,
   MapPin,
   RefreshCw,
@@ -27,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { UserProfile } from '../types';
+import { GoogleIcon } from './GoogleIcon';
 import { ActiveTab } from './Navbar';
 
 interface SideControlDrawerProps {
@@ -105,7 +105,7 @@ export function SideControlDrawer({
       id: 'admin',
       label: t.nav.admin,
       icon: ShieldCheck,
-      accent: 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20',
+      accent: 'border-blue-500/50 bg-blue-950/50 text-blue-300 hover:bg-blue-600 hover:text-white',
     });
   }
 
@@ -172,7 +172,7 @@ export function SideControlDrawer({
         <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between gap-3 bg-[#101015]">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Settings className="w-5 h-5 text-rose-500 shrink-0" />
+              <Settings className="w-5 h-5 text-blue-400 shrink-0" />
               <h2 className="font-display text-base sm:text-lg font-extrabold text-white truncate">
                 {t.drawer.title}
               </h2>
@@ -184,7 +184,7 @@ export function SideControlDrawer({
             type="button"
             onClick={onClose}
             aria-label={t.drawer.close}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-200 hover:text-white transition-all cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -282,11 +282,11 @@ export function SideControlDrawer({
                     key={item.id}
                     type="button"
                     onClick={() => navigateAndClose(item.id)}
-                    className={`flex items-center gap-2.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                    className={`flex items-center gap-2.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                       active
-                        ? 'bg-rose-600 border-rose-500 text-white'
+                        ? 'bg-blue-600 border-blue-500 text-white shadow-sm shadow-blue-950/60'
                         : item.accent ||
-                          'bg-[#141419] hover:bg-zinc-800 border-zinc-800 text-zinc-200 hover:text-white'
+                          'bg-[#07090F] hover:bg-blue-950/50 border-zinc-800 hover:border-blue-500/60 text-zinc-200 hover:text-white'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
@@ -322,10 +322,10 @@ export function SideControlDrawer({
                 <button
                   type="button"
                   onClick={() => updatePreferences({ languagePref: 'auto' })}
-                  className={`py-2 px-2 min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                  className={`py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-all ${
                     preferences.languagePref === 'auto'
-                      ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-sm shadow-blue-950/50'
+                      : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                   }`}
                 >
                   {t.drawer.autoIpBtn}
@@ -333,10 +333,10 @@ export function SideControlDrawer({
                 <button
                   type="button"
                   onClick={() => updatePreferences({ languagePref: 'ar' })}
-                  className={`py-2 px-2 min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                  className={`py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-all ${
                     preferences.languagePref === 'ar'
-                      ? 'bg-rose-600 border-rose-500 text-white'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-sm shadow-blue-950/50'
+                      : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                   }`}
                 >
                   {t.drawer.arabicBtn}
@@ -344,10 +344,10 @@ export function SideControlDrawer({
                 <button
                   type="button"
                   onClick={() => updatePreferences({ languagePref: 'en' })}
-                  className={`py-2 px-2 min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                  className={`py-2 px-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-all ${
                     preferences.languagePref === 'en'
-                      ? 'bg-rose-600 border-rose-500 text-white'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                      ? 'bg-blue-600 border-blue-500 text-white shadow-sm shadow-blue-950/50'
+                      : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                   }`}
                 >
                   {t.drawer.englishBtn}
@@ -359,25 +359,25 @@ export function SideControlDrawer({
                   type="button"
                   disabled={ipLoading}
                   onClick={() => void handleRecheckIp()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-semibold text-zinc-200 cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-[11px] font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer disabled:opacity-60"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${ipLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-blue-400 ${ipLoading ? 'animate-spin' : ''}`} />
                   <span>{t.drawer.recheckIpBtn}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void handleReloadLocale()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-semibold text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-[11px] font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer"
                 >
-                  <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <FileCode2 className="w-3.5 h-3.5 text-blue-400" />
                   <span>{t.drawer.reloadLocaleBtn}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDownloadLocale}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-[11px] font-bold text-blue-300 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-[11px] font-bold text-white transition-all cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{t.drawer.downloadLocaleBtn}</span>
@@ -388,7 +388,7 @@ export function SideControlDrawer({
             {/* 3B. Reader & Display Controls */}
             <div className="rounded-2xl bg-[#121218] border border-zinc-800 p-4 space-y-4">
               <div className="flex items-center gap-2 text-xs font-bold text-zinc-200">
-                <Eye className="w-4 h-4 text-rose-400" />
+                <Eye className="w-4 h-4 text-blue-400" />
                 <span>{t.drawer.readerSection}</span>
               </div>
 
@@ -399,10 +399,10 @@ export function SideControlDrawer({
                   <button
                     type="button"
                     onClick={() => updatePreferences({ defaultReadMode: 'vertical' })}
-                    className={`inline-flex items-center justify-center gap-2 py-2 px-3 min-h-[38px] rounded-xl border text-xs font-semibold cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-2 py-2 px-3 min-h-[40px] rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                       preferences.defaultReadMode === 'vertical'
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                     }`}
                   >
                     <Rows className="w-3.5 h-3.5" />
@@ -411,10 +411,10 @@ export function SideControlDrawer({
                   <button
                     type="button"
                     onClick={() => updatePreferences({ defaultReadMode: 'single' })}
-                    className={`inline-flex items-center justify-center gap-2 py-2 px-3 min-h-[38px] rounded-xl border text-xs font-semibold cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-2 py-2 px-3 min-h-[40px] rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                       preferences.defaultReadMode === 'single'
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                     }`}
                   >
                     <Columns className="w-3.5 h-3.5" />
@@ -438,10 +438,10 @@ export function SideControlDrawer({
                       key={opt.id}
                       type="button"
                       onClick={() => updatePreferences({ readerTone: opt.id })}
-                      className={`py-2 px-2 min-h-[38px] rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                      className={`py-2 px-2 min-h-[40px] rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
                         preferences.readerTone === opt.id
                           ? 'bg-blue-600 border-blue-500 text-white'
-                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                          : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                       }`}
                     >
                       {opt.label}
@@ -457,10 +457,10 @@ export function SideControlDrawer({
                   onClick={() =>
                     updatePreferences({ showPageNumbers: !preferences.showPageNumbers })
                   }
-                  className={`flex items-center justify-between gap-2 px-3 py-2.5 min-h-[42px] rounded-xl border text-xs font-semibold cursor-pointer ${
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 min-h-[42px] rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                     preferences.showPageNumbers
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                      ? 'bg-blue-600 border-blue-500 text-white'
+                      : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300'
                   }`}
                 >
                   <span className="flex items-center gap-1.5 truncate">
@@ -475,7 +475,7 @@ export function SideControlDrawer({
                 <button
                   type="button"
                   onClick={() => updatePreferences({ compactCards: !preferences.compactCards })}
-                  className="flex items-center justify-between gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/50 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-200 transition-all cursor-pointer"
                 >
                   <span className="truncate">{t.drawer.cardDensityLabel}</span>
                   <span className="text-[11px] font-bold text-blue-400 shrink-0">
@@ -492,9 +492,9 @@ export function SideControlDrawer({
                 <button
                   type="button"
                   onClick={handleResetAll}
-                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/50 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3.5 h-3.5 text-blue-400" />
                   <span>{t.drawer.resetPrefsBtn}</span>
                 </button>
 
@@ -506,7 +506,7 @@ export function SideControlDrawer({
                       onSignOut();
                       onClose();
                     }}
-                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/40 text-xs font-bold text-rose-300 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-blue-500/50 text-xs font-bold text-blue-300 hover:text-white transition-all cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>{t.account.signOut}</span>
@@ -519,9 +519,9 @@ export function SideControlDrawer({
                       onSignIn();
                       onClose();
                     }}
-                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-xs font-bold text-white transition-all cursor-pointer"
                   >
-                    <LogIn className="w-3.5 h-3.5" />
+                    <GoogleIcon size="sm" />
                     <span>{t.nav.signIn}</span>
                   </button>
                 )}

@@ -17,7 +17,7 @@ export const BLUEPRINT_LIMITS = {
   adLabelMax: 40,
   btnLabelMax: 30,
   heroBtnLabelMax: 40,
-  pagesMax: 60,
+  pagesMax: 120,
 } as const;
 
 const EXTERNAL_URL_REGEX = /^https?:\/\/[^\s"'<>`]+$/;

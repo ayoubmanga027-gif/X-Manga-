@@ -208,7 +208,7 @@
         },
         "pages": {
           "type": "array",
-          "description": "Ordered page image URLs (1 to 60 pages)."
+          "description": "Ordered page image URLs (1 to 120 pages)."
         },
         "viewsCount": {
           "type": "integer"

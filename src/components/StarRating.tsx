@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { LogIn, Star } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { GoogleIcon } from './GoogleIcon';
 
 interface StarRatingProps {
   ratingSum: number;
@@ -138,9 +139,9 @@ export function StarRating({
           <button
             type="button"
             onClick={onRequireSignIn}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-[11px] font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
           >
-            <LogIn className="w-3 h-3" />
+            <GoogleIcon size="sm" />
             <span>{t.ratings.signInToRate}</span>
           </button>
         )}

@@ -89,9 +89,9 @@ export function TermsView({ onBack }: TermsViewProps) {
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 text-sm font-medium transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-sm font-semibold transition-all cursor-pointer"
         >
-          <BackIcon className="w-4 h-4" />
+          <BackIcon className="w-4 h-4 text-blue-400" />
           <span>{isArabic ? 'العودة' : 'Back'}</span>
         </button>
       </div>
@@ -117,7 +117,7 @@ export function TermsView({ onBack }: TermsViewProps) {
                 className="p-5 rounded-xl bg-zinc-900/50 border border-zinc-800/80 space-y-3"
               >
                 <div className="flex items-center gap-2.5 text-white font-display font-bold text-base">
-                  <Icon className="w-5 h-5 text-rose-400 shrink-0" />
+                  <Icon className="w-5 h-5 text-blue-400 shrink-0" />
                   <h2>{sec.title}</h2>
                 </div>
                 <ul

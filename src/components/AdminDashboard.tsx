@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
@@ -22,22 +22,35 @@ import {
   Flag,
   Flame,
   Heart,
+  Layers,
   Link2,
+  Loader2,
+  Lock,
   MessageCircle,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sliders,
   Star,
   ThumbsUp,
   Trash2,
+  UploadCloud,
   Users,
+  Zap,
 } from 'lucide-react';
 import { db, OperationType, reportFirestoreError } from '../firebase';
 import { localizeManga } from '../i18n/catalogTranslations';
 import { useI18n } from '../i18n/I18nContext';
+import { ChapterPagesScheduler, ScheduledPage } from './ChapterPagesScheduler';
+import {
+  getReadableStorageError,
+  sanitizeStorageFileName,
+  uploadImageToStorage,
+  validateImageFile,
+} from '../utils/storageUpload';
 import {
   BUNDLED_ARTWORK,
   BUNDLED_COVER_OPTIONS,
@@ -159,15 +172,19 @@ export function AdminDashboard({
   const [tagsText, setTagsText] = useState('');
   const [status, setStatus] = useState<MangaStatus>('ongoing');
   const [featured, setFeatured] = useState(false);
-  const [allowComments, setAllowComments] = useState(true);
   const [allowRatings, setAllowRatings] = useState(true);
   const [watermarkEnabled, setWatermarkEnabled] = useState(true);
   const [watermarkText, setWatermarkText] = useState('X-Manga');
   const [coverUrl, setCoverUrl] = useState<string>(BUNDLED_ARTWORK.coverCrimsonEclipse);
   const [synopsis, setSynopsis] = useState('');
   const [savingManga, setSavingManga] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverUploadPct, setCoverUploadPct] = useState(0);
+  const [coverUploadError, setCoverUploadError] = useState<string | null>(null);
+  const [justPublishedManga, setJustPublishedManga] = useState<MangaItem | null>(null);
   const [confirmDeleteMangaId, setConfirmDeleteMangaId] = useState<string | null>(null);
   const [deletingMangaId, setDeletingMangaId] = useState<string | null>(null);
+  const [seriesSearch, setSeriesSearch] = useState('');
 
   // Chapter manager state
   const [selectedMangaForChapters, setSelectedMangaForChapters] = useState<MangaItem | null>(null);
@@ -177,12 +194,12 @@ export function AdminDashboard({
   const [confirmDeleteChapterId, setConfirmDeleteChapterId] = useState<string | null>(null);
   const [chapterNumber, setChapterNumber] = useState('1');
   const [chapterTitle, setChapterTitle] = useState('');
-  const [chapterPagesText, setChapterPagesText] = useState<string>(
-    `${BUNDLED_ARTWORK.sampleMangaPage}\n${BUNDLED_ARTWORK.heroFeatured}`
-  );
+  const [scheduledPages, setScheduledPages] = useState<ScheduledPage[]>([]);
   const [savingChapter, setSavingChapter] = useState(false);
 
+  const coverFileInputRef = useRef<HTMLInputElement | null>(null);
   const mangaFormRef = useRef<HTMLDivElement | null>(null);
+  const publishedSeriesRef = useRef<HTMLDivElement | null>(null);
   const chapterManagerRef = useRef<HTMLDivElement | null>(null);
 
   // Users management state
@@ -410,6 +427,7 @@ export function AdminDashboard({
         });
 
         await updateDoc(doc(db, 'mangas', m.id), {
+          allowComments: false,
           ratingSum: realRatingSum,
           ratingCount: realRatingCount,
           likesCount: lkCountSnap.data().count,
@@ -634,12 +652,100 @@ export function AdminDashboard({
     setTagsText('');
     setStatus('ongoing');
     setFeatured(false);
-    setAllowComments(true);
     setAllowRatings(true);
     setWatermarkEnabled(true);
     setWatermarkText('X-Manga');
     setCoverUrl(BUNDLED_ARTWORK.coverCrimsonEclipse);
     setSynopsis('');
+  };
+
+  const quickTemplates = useMemo(
+    () => [
+      {
+        id: 'samurai',
+        label: tr('قالب: ساموراي وأكشن', 'Preset: Samurai Action'),
+        title: tr('نصل القمر القرمزي', 'Crimson Moon Blade'),
+        author: tr('كينجي تاكاهاشي', 'Kenji Takahashi'),
+        studio: tr('استوديو X-Manga', 'X-Manga Studio'),
+        genre: 'أكشن',
+        workType: 'manga' as WorkType,
+        ageRating: '16+' as AgeRating,
+        tags: tr('ساموراي، قتال، مظلم', 'Samurai, Action, Dark'),
+        coverUrl: BUNDLED_ARTWORK.coverCrimsonEclipse,
+        synopsis: tr(
+          'سياف رحّال يواجه تحالف الظلال لحماية القرى المنسية واستعادة السيف المفقود.',
+          'A wandering swordsman battles the Shadow Syndicate to protect forgotten villages and reclaim a lost blade.'
+        ),
+      },
+      {
+        id: 'cyber',
+        label: tr('قالب: خيال علمي وتجسس', 'Preset: Cyberpunk Sci-Fi'),
+        title: tr('بروتوكول الصفر', 'Zero Protocol'),
+        author: tr('هيروتو ساتو', 'Hiroto Sato'),
+        studio: tr('نيو طوكيو للنشر', 'Neo Tokyo Press'),
+        genre: 'خيال علمي',
+        workType: 'manhwa' as WorkType,
+        ageRating: '13+' as AgeRating,
+        tags: tr('سايبربانك، تجسس، إثارة', 'Cyberpunk, Espionage, Thriller'),
+        coverUrl: BUNDLED_ARTWORK.coverPhantomProtocol,
+        synopsis: tr(
+          'عميل شبكات مخفي يتسلل إلى برج الشركات العملاقة لكشف مؤامرة تغيّر مصير المدينة.',
+          'An underground data courier infiltrates corporate megatowers to uncover a conspiracy gripping the neon city.'
+        ),
+      },
+      {
+        id: 'fantasy',
+        label: tr('قالب: فانتازيا مظلمة', 'Preset: Dark Fantasy'),
+        title: tr('أصداء الهاوية', 'Echoes of the Abyss'),
+        author: tr('رين ياماموتو', 'Ren Yamamoto'),
+        studio: tr('فجر الفانتازيا', 'Fantasy Dawn'),
+        genre: 'فانتازيا مظلمة',
+        workType: 'manga' as WorkType,
+        ageRating: '16+' as AgeRating,
+        tags: tr('سيوف، سحر، انتقام', 'Swords, Magic, Revenge'),
+        coverUrl: BUNDLED_ARTWORK.coverAbyssBlade,
+        synopsis: tr(
+          'محارب يحمل سلاحاً من عصر منسي يخوض معركة مصيرية ضد أسياد السحر المحظور.',
+          'A lone warrior wielding a relic weapon confronts the lords of forbidden magic across fractured realms.'
+        ),
+      },
+      {
+        id: 'mystery',
+        label: tr('قالب: غموض وتحقيق', 'Preset: Academy Mystery'),
+        title: tr('أسرار الجناح الصامت', 'Secrets of the Silent Wing'),
+        author: tr('أوي موريتا', 'Aoi Morita'),
+        studio: tr('دار القمر', 'Moonlight House'),
+        genre: 'غموض',
+        workType: 'manga' as WorkType,
+        ageRating: '13+' as AgeRating,
+        tags: tr('تحقيق، مدرسة، نفسي', 'Mystery, Academy, Psychological'),
+        coverUrl: BUNDLED_ARTWORK.coverSilentAcademy,
+        synopsis: tr(
+          'محقق شاب يفك رموز سلسلة اختفاءات غامضة داخل أكاديمية معزولة بعد منتصف الليل.',
+          'A young investigator decodes mysterious disappearances inside an isolated gothic academy after midnight.'
+        ),
+      },
+    ],
+    [isArabic]
+  );
+
+  const applyQuickTemplate = (tpl: (typeof quickTemplates)[number]) => {
+    setEditingMangaId(null);
+    setTitle(tpl.title);
+    setAuthor(tpl.author);
+    setStudio(tpl.studio);
+    setGenre(tpl.genre);
+    setWorkType(tpl.workType);
+    setReleaseYear('2026');
+    setAgeRating(tpl.ageRating);
+    setTagsText(tpl.tags);
+    setStatus('ongoing');
+    setAllowRatings(true);
+    setWatermarkEnabled(true);
+    setWatermarkText('X-Manga');
+    setCoverUrl(tpl.coverUrl);
+    setSynopsis(tpl.synopsis);
+    showNotice('ok', tr(`تم تجهيز ${tpl.label} — يمكنك التعديل أو النشر مباشرة.`, `${tpl.label} loaded — edit or publish immediately.`));
   };
 
   const startEditManga = (m: MangaItem) => {
@@ -654,7 +760,6 @@ export function AdminDashboard({
     setTagsText((m.tags || []).join('، '));
     setStatus(m.status);
     setFeatured(m.featured);
-    setAllowComments(m.allowComments ?? true);
     setAllowRatings(m.allowRatings ?? true);
     setWatermarkEnabled(m.watermarkEnabled ?? true);
     setWatermarkText(m.watermarkText || 'X-Manga');
@@ -717,7 +822,7 @@ export function AdminDashboard({
           tags: parsedTags,
           status,
           featured,
-          allowComments,
+          allowComments: false,
           allowRatings,
           watermarkEnabled,
           watermarkText: clampText(watermarkText, 40) || 'X-Manga',
@@ -732,7 +837,7 @@ export function AdminDashboard({
       } else {
         const mangaId = editingMangaId || generateSafeId('mg');
         const ref = doc(db, 'mangas', mangaId);
-        await setDoc(ref, {
+        const newPayload: MangaItem = {
           id: mangaId,
           title: cleanTitle,
           author: cleanAuthor,
@@ -744,7 +849,7 @@ export function AdminDashboard({
           tags: parsedTags,
           status,
           featured,
-          allowComments,
+          allowComments: false,
           allowRatings,
           watermarkEnabled,
           watermarkText: clampText(watermarkText, 40) || 'X-Manga',
@@ -757,12 +862,19 @@ export function AdminDashboard({
           ratingSum: 0,
           ratingCount: 0,
           createdBy: userProfile.uid,
+        };
+        await setDoc(ref, {
+          ...newPayload,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        setJustPublishedManga(newPayload);
         showNotice(
           'ok',
-          tr('تم نشر المانغا الجديدة في قاعدة البيانات بنجاح.', 'New manga published successfully.')
+          tr(
+            'تم نشر المانغا! اضغط زر "إضافة فصول مانغا" بالأعلى لرفع 40+ صورة وجدولتها.',
+            'Series published! Click "Add Manga Chapters" above to upload & schedule 40+ pages.'
+          )
         );
       }
       resetMangaForm();
@@ -772,6 +884,37 @@ export function AdminDashboard({
     } finally {
       setSavingManga(false);
     }
+  };
+
+  const handleUploadCoverFile = async (file: File) => {
+    setCoverUploadError(null);
+    const validationMsg = validateImageFile(file, isArabic);
+    if (validationMsg) {
+      setCoverUploadError(validationMsg);
+      return;
+    }
+
+    setUploadingCover(true);
+    setCoverUploadPct(0);
+    try {
+      const safeName = sanitizeStorageFileName(file.name);
+      const storagePath = `covers/${Date.now()}_${safeName}`;
+      const downloadUrl = await uploadImageToStorage(file, storagePath, setCoverUploadPct);
+      setCoverUrl(downloadUrl);
+      showNotice('ok', tr('تم رفع صورة الغلاف بنجاح.', 'Cover image uploaded successfully.'));
+    } catch (err) {
+      setCoverUploadError(getReadableStorageError(err, isArabic));
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const handleCoverFileInput = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      void handleUploadCoverFile(file);
+    }
+    e.target.value = '';
   };
 
   const deleteSubcollectionDocs = async (mangaId: string, subcol: string) => {
@@ -819,7 +962,7 @@ export function AdminDashboard({
     setConfirmDeleteChapterId(null);
     setChapterNumber(String((m.chaptersCount || 0) + 1));
     setChapterTitle('');
-    setChapterPagesText(`${BUNDLED_ARTWORK.sampleMangaPage}\n${BUNDLED_ARTWORK.heroFeatured}`);
+    setScheduledPages([]);
     setTimeout(() => {
       chapterManagerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
@@ -878,10 +1021,7 @@ export function AdminDashboard({
 
     const num = Number(chapterNumber);
     const cleanTitle = clampText(chapterTitle, BLUEPRINT_LIMITS.titleMax);
-    const rawLines = chapterPagesText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const rawLines = scheduledPages.map((p) => p.url.trim()).filter(Boolean);
 
     if (Number.isNaN(num) || num < 0 || num > 99999) {
       showNotice('err', tr('رقم الفصل غير صالح.', 'Invalid chapter number.'));
@@ -1113,6 +1253,20 @@ export function AdminDashboard({
     );
   }, [usersList, userSearch]);
 
+  const filteredSeriesList = useMemo(() => {
+    const q = seriesSearch.trim().toLowerCase();
+    if (!q) return mangas;
+    return mangas.filter((m) => {
+      const loc = localizeManga(m, lang);
+      return (
+        loc.title.toLowerCase().includes(q) ||
+        m.title.toLowerCase().includes(q) ||
+        m.author.toLowerCase().includes(q) ||
+        m.genre.toLowerCase().includes(q)
+      );
+    });
+  }, [mangas, seriesSearch, lang]);
+
   const navItems: { id: AdminSection; label: string; icon: typeof BarChart3; badge?: number }[] = [
     { id: 'analytics', label: tr('الإحصائيات الحقيقية', 'Real Analytics'), icon: BarChart3 },
     {
@@ -1159,7 +1313,7 @@ export function AdminDashboard({
               <div className="text-xs text-zinc-400 truncate mt-0.5">{userProfile.email}</div>
             </div>
 
-            <nav className="space-y-1">
+            <nav className="space-y-1.5">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = section === item.id;
@@ -1168,20 +1322,22 @@ export function AdminDashboard({
                     key={item.id}
                     type="button"
                     onClick={() => setSection(item.id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl border text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-rose-600 text-white'
-                        : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white'
+                        ? 'bg-blue-600 border-blue-500 text-white shadow-sm shadow-blue-950/60'
+                        : 'bg-[#07090F] border-zinc-800/90 text-zinc-200 hover:bg-blue-950/50 hover:border-blue-500/60 hover:text-white'
                     }`}
                   >
                     <span className="flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-blue-400'}`} />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {typeof item.badge === 'number' && item.badge > 0 && (
                       <span
-                        className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
-                          active ? 'bg-white/20 text-white' : 'bg-amber-500/20 text-amber-300'
+                        className={`font-mono-num text-[11px] font-bold px-2 py-0.5 rounded-lg border ${
+                          active
+                            ? 'bg-white/20 border-white/25 text-white'
+                            : 'bg-blue-950 border-blue-500/40 text-blue-300'
                         }`}
                       >
                         {item.badge}
@@ -1194,21 +1350,21 @@ export function AdminDashboard({
           </div>
 
           {isSeedPreview && (
-            <div className="bg-[#121216] border border-amber-500/40 rounded-2xl p-4 space-y-3">
-              <div className="text-xs font-bold text-amber-400">
+            <div className="bg-[#101218] border border-blue-500/40 rounded-2xl p-4 space-y-3">
+              <div className="text-xs font-bold text-blue-300">
                 {tr('قاعدة البيانات فارغة حالياً', 'Database is currently empty')}
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
                 {tr(
-                  'انشر الأعمال الافتراضية الأربعة في Firestore بضغطة واحدة لتفعيل التعديل والتعليقات والتقييم بالنجوم.',
-                  'Publish the 4 starter series to Firestore with one click to enable editing, comments, and star ratings.'
+                  'انشر الأعمال الافتراضية الأربعة في Firestore بضغطة واحدة لتفعيل التعديل والتقييم بالنجوم.',
+                  'Publish the 4 starter series to Firestore with one click to enable editing and star ratings.'
                 )}
               </p>
               <button
                 type="button"
                 onClick={handleSeedInitialCatalog}
                 disabled={seeding}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
               >
                 <Database className="w-4 h-4" />
                 <span>
@@ -1223,16 +1379,97 @@ export function AdminDashboard({
 
         {/* Main Workspace */}
         <main className="flex-1 min-w-0 space-y-6">
+          {/* Ready Quick-Command Header */}
+          <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-blue-400 shrink-0" />
+                  <span className="font-display text-sm sm:text-base font-extrabold text-white">
+                    {tr('إجراءات سريعة وجاهزة', 'Ready Quick Actions')}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {tr(
+                    'كل أدوات النشر وإدارة الفصول والإعلانات ومزامنة الإحصائيات جاهزة بنقرة واحدة — التعليقات مقفولة دائماً.',
+                    'Publishing, chapters, ad links, and real stats sync ready in one click — comments are permanently locked.'
+                  )}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#07090F] border border-blue-500/40 text-xs font-bold text-blue-300 whitespace-nowrap">
+                <Lock className="w-3.5 h-3.5" />
+                <span>{tr('التعليقات مقفولة دائماً', 'Comments Permanently Locked')}</span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  resetMangaForm();
+                  setSection('mangas');
+                  setTimeout(() => mangaFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+                }}
+                className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>{tr('نشر عمل جديد', 'New Series')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('mangas');
+                  setTimeout(() => publishedSeriesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+                }}
+                className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Layers className="w-4 h-4 text-blue-400 shrink-0" />
+                <span>{tr('إدارة الفصول', 'Chapters')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSection('reports')}
+                className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Flag className="w-4 h-4 text-blue-400 shrink-0" />
+                <span>
+                  {tr('البلاغات', 'Reports')} ({pendingReportsCount})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSection('ads')}
+                className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Link2 className="w-4 h-4 text-blue-400 shrink-0" />
+                <span>{tr('الإعلانات والأزرار', 'Ads & Buttons')}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={syncingStats || isSeedPreview}
+                onClick={() => void handleRecalculateRealStats(false)}
+                className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[42px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 text-blue-400 shrink-0 ${syncingStats ? 'animate-spin' : ''}`} />
+                <span>{tr('مزامنة سريعة', 'Quick Sync')}</span>
+              </button>
+            </div>
+          </div>
+
           {statusNotice && (
             <div
               className={`flex items-center gap-2.5 px-4 py-3 rounded-xl border text-sm font-medium ${
                 statusNotice.type === 'ok'
-                  ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
-                  : 'bg-rose-950/60 border-rose-700/60 text-rose-300'
+                  ? 'bg-blue-950/60 border-blue-500/50 text-blue-200'
+                  : 'bg-zinc-950 border-rose-700/60 text-rose-300'
               }`}
             >
               {statusNotice.type === 'ok' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
               ) : (
                 <ShieldAlert className="w-4 h-4 shrink-0" />
               )}
@@ -1253,7 +1490,7 @@ export function AdminDashboard({
                       type="button"
                       disabled={syncingStats}
                       onClick={() => handleRecalculateRealStats(false)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${syncingStats ? 'animate-spin' : ''}`} />
                       <span>
@@ -1268,14 +1505,14 @@ export function AdminDashboard({
                           type="button"
                           disabled={syncingStats}
                           onClick={() => handleRecalculateRealStats(true)}
-                          className="px-3 py-2 min-h-[38px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                          className="px-3.5 py-2 min-h-[40px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
                         >
                           {tr('تأكيد تصفير المشاهدات الوهمية', 'Confirm Reset Views')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmResetViews(false)}
-                          className="px-3 py-2 min-h-[38px] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 text-xs cursor-pointer"
+                          className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-zinc-200 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
                         >
                           {tr('إلغاء', 'Cancel')}
                         </button>
@@ -1284,7 +1521,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => setConfirmResetViews(true)}
-                        className="px-3.5 py-2 min-h-[38px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs font-semibold cursor-pointer"
+                        className="px-4 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-200 hover:text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
                       >
                         {tr('تصفير المشاهدات السابقة', 'Reset Previous Views')}
                       </button>
@@ -1294,7 +1531,7 @@ export function AdminDashboard({
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+                <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 space-y-1.5">
                   <div className="text-xs text-zinc-400">
                     {tr('السلاسل / الفصول', 'Series / Chapters')}
                   </div>
@@ -1302,7 +1539,7 @@ export function AdminDashboard({
                     {isSeedPreview ? 0 : mangas.length} / {isSeedPreview ? 0 : totalChaptersReal}
                   </div>
                 </div>
-                <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+                <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 space-y-1.5">
                   <div className="text-xs text-zinc-400">
                     {tr('المستخدمون المسجلون', 'Registered Users')}
                   </div>
@@ -1310,22 +1547,22 @@ export function AdminDashboard({
                     {analyticsLoading ? '...' : usersCount}
                   </div>
                 </div>
-                <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+                <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 space-y-1.5">
                   <div className="text-xs text-zinc-400">
                     {tr('المشاهدات / التفاعلات الحقيقية', 'Real Views / Reactions')}
                   </div>
-                  <div className="font-mono-num text-2xl font-bold text-rose-400">
+                  <div className="font-mono-num text-2xl font-bold text-blue-400">
                     {totalViews.toLocaleString('en-US')} / {totalLikes.toLocaleString('en-US')}
                   </div>
                 </div>
-                <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 space-y-1.5">
+                <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 space-y-1.5">
                   <div className="text-xs text-zinc-400">
                     {tr('متوسط التقييم الحقيقي', 'Real Average Rating')}
                   </div>
-                  <div className="flex items-center gap-1.5 font-mono-num text-2xl font-bold text-amber-400">
+                  <div className="flex items-center gap-1.5 font-mono-num text-2xl font-bold text-white">
                     <Star
                       className={`w-5 h-5 shrink-0 ${
-                        overallAvgRating === '—' ? 'text-zinc-600' : 'fill-amber-400'
+                        overallAvgRating === '—' ? 'text-zinc-600' : 'text-blue-400 fill-blue-400'
                       }`}
                     />
                     <span>{overallAvgRating}</span>
@@ -1409,10 +1646,10 @@ export function AdminDashboard({
                     type="button"
                     disabled={reportsLoading || activityLoading}
                     onClick={() => void loadReportsAndActivity()}
-                    className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-xs font-bold text-zinc-100 hover:text-white transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
                     <RefreshCw
-                      className={`w-4 h-4 ${reportsLoading || activityLoading ? 'animate-spin' : ''}`}
+                      className={`w-4 h-4 text-blue-400 ${reportsLoading || activityLoading ? 'animate-spin' : ''}`}
                     />
                     <span>{tr('تحديث مباشر', 'Live Refresh')}</span>
                   </button>
@@ -1434,7 +1671,7 @@ export function AdminDashboard({
                         rp.status === 'pending'
                           ? {
                               label: tr('بلاغ قيد المراجعة', 'Pending Review'),
-                              cls: 'bg-amber-500/15 border-amber-500/40 text-amber-300',
+                              cls: 'bg-blue-500/15 border-blue-500/40 text-blue-300',
                             }
                           : rp.status === 'comment_removed'
                           ? {
@@ -1458,7 +1695,7 @@ export function AdminDashboard({
                               >
                                 {statusBadge.label}
                               </span>
-                              <span className="px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 font-semibold">
+                              <span className="px-2.5 py-1 rounded-lg bg-blue-950/60 border border-blue-500/30 text-blue-300 font-semibold">
                                 {REPORT_REASON_LABELS[rp.reason]?.[lang] || rp.reason}
                               </span>
                               <span className="text-zinc-300 font-semibold">{rp.mangaTitle}</span>
@@ -1480,7 +1717,7 @@ export function AdminDashboard({
                               {rp.commentText}
                             </p>
                             {rp.details && (
-                              <div className="pt-2 border-t border-zinc-800/80 text-xs text-amber-300/90">
+                              <div className="pt-2 border-t border-zinc-800/80 text-xs text-blue-300/90">
                                 {tr('ملاحظة المبلّغ:', 'Reporter note:')} {rp.details}
                               </div>
                             )}
@@ -1493,7 +1730,7 @@ export function AdminDashboard({
                                   type="button"
                                   disabled={isWorking}
                                   onClick={() => void handleRemoveReportedComment(rp)}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>
@@ -1506,7 +1743,7 @@ export function AdminDashboard({
                                   type="button"
                                   disabled={isWorking}
                                   onClick={() => void handleDismissReport(rp.id)}
-                                  className="px-3.5 py-2 min-h-[38px] rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                                  className="px-4 py-2 min-h-[38px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-100 hover:text-white text-xs font-semibold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                                 >
                                   {tr('تجاهل البلاغ', 'Dismiss Report')}
                                 </button>
@@ -1516,7 +1753,7 @@ export function AdminDashboard({
                               type="button"
                               disabled={isWorking}
                               onClick={() => void handleDeleteReportRecord(rp.id)}
-                              className="px-3 py-2 min-h-[38px] rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer disabled:opacity-60"
+                              className="px-3.5 py-2 min-h-[38px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-300 hover:text-white text-xs font-semibold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                             >
                               {tr('حذف سجل البلاغ', 'Delete Report Record')}
                             </button>
@@ -1547,10 +1784,10 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => setActivitySubTab('comments')}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-all whitespace-nowrap ${
                         activitySubTab === 'comments'
                           ? 'bg-blue-600 border-blue-500 text-white'
-                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                          : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                       }`}
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
@@ -1561,10 +1798,10 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => setActivitySubTab('ratings')}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-all whitespace-nowrap ${
                         activitySubTab === 'ratings'
-                          ? 'bg-amber-500 border-amber-400 text-zinc-950'
-                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                          ? 'bg-blue-600 border-blue-500 text-white'
+                          : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                       }`}
                     >
                       <Star className="w-3.5 h-3.5" />
@@ -1575,10 +1812,10 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => setActivitySubTab('likes')}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border cursor-pointer transition-all whitespace-nowrap ${
                         activitySubTab === 'likes'
-                          ? 'bg-rose-600 border-rose-500 text-white'
-                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                          ? 'bg-blue-600 border-blue-500 text-white'
+                          : 'bg-[#07090F] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
                       }`}
                     >
                       <ThumbsUp className="w-3.5 h-3.5" />
@@ -1619,7 +1856,7 @@ export function AdminDashboard({
                             type="button"
                             disabled={reportActionId === cm.id}
                             onClick={() => void handleAdminDeleteCommentOnly(cm.mangaId, cm.id)}
-                            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl bg-zinc-900 hover:bg-rose-600 border border-zinc-700 hover:border-rose-500 text-rose-400 hover:text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-[#07090F] hover:bg-blue-600 border border-zinc-800 hover:border-blue-500 text-blue-300 hover:text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>{tr('إزالة التعليق', 'Remove Comment')}</span>
@@ -1706,29 +1943,206 @@ export function AdminDashboard({
           {/* 2. ADVANCED MANGA & CHAPTER PUBLISHING */}
           {section === 'mangas' && (
             <div className="space-y-6">
+              {/* Post-Publish Quick Action: Add Manga Chapters Immediately */}
+              {justPublishedManga && (
+                <div className="bg-[#0B1220] border border-blue-500/60 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-lg shadow-blue-950/30">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-16 rounded-lg overflow-hidden bg-zinc-950 border border-blue-500/40 shrink-0">
+                      <SafeImage
+                        src={justPublishedManga.coverUrl}
+                        alt={justPublishedManga.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-300">
+                        <CheckCircle2 className="w-4 h-4 text-blue-400" />
+                        <span>{tr('تم نشر العمل بنجاح!', 'Series Published Successfully!')}</span>
+                      </div>
+                      <h3 className="font-display text-base font-extrabold text-white truncate">
+                        {justPublishedManga.title}
+                      </h3>
+                      <p className="text-xs text-zinc-400">
+                        {tr(
+                          'اضغط الزر التالي لرفع أكثر من 40 صورة مانغا وجدولتها كفصول لهذا العمل فوراً.',
+                          'Click the button to upload 40+ manga images and schedule chapters now.'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void openChapterManager(justPublishedManga);
+                        setJustPublishedManga(null);
+                      }}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/60 transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      <Layers className="w-4 h-4" />
+                      <span>{tr('إضافة فصول مانغا (40+ صورة)', 'Add Manga Chapters (40+ Pages)')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setJustPublishedManga(null)}
+                      className="px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-300 hover:text-white transition-all cursor-pointer"
+                    >
+                      {tr('إغلاق', 'Dismiss')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div
                 ref={mangaFormRef}
-                className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5"
+                className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-5"
               >
-                <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                  <h2 className="font-display text-lg font-bold text-white">
-                    {editingMangaId
-                      ? tr('تعديل المانغا والميزات المتقدمة', 'Edit Series & Advanced Options')
-                      : tr('نشر مانغا بميزات متقدمة', 'Publish New Series')}
-                  </h2>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white">
+                      {editingMangaId
+                        ? tr('تعديل المانغا / الأنمي ومعلومات الغلاف', 'Edit Series & Cover Details')
+                        : tr('نشر عمل مانغا / أنمي جديد مع رفع الغلاف', 'Publish New Series & Upload Cover')}
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      {tr(
+                        'ارفع صورة الغلاف وأكمل معلومات العمل، وبعد النشر سيظهر لك زر إضافة الفصول لرفع 40+ صورة.',
+                        'Upload cover artwork and fill metadata. After publishing, add chapters with 40+ images.'
+                      )}
+                    </p>
+                  </div>
                   {editingMangaId && (
                     <button
                       type="button"
                       onClick={resetMangaForm}
-                      className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+                      className="px-3.5 py-2 min-h-[36px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-xs font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer"
                     >
                       {tr('إلغاء التعديل', 'Cancel Edit')}
                     </button>
                   )}
                 </div>
 
-                <form onSubmit={handleSaveManga} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {/* Ready-to-Use Series Quick-Fill Presets */}
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-blue-300">
+                    {tr('قوالب نشر سريعة جاهزة (تعبئة فورية):', 'Ready Quick-Fill Templates (1-Click):')}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {quickTemplates.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => applyQuickTemplate(tpl)}
+                        className="px-3 py-2.5 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-600 border border-zinc-800 hover:border-blue-500 text-zinc-200 hover:text-white text-xs font-bold transition-all cursor-pointer text-start truncate"
+                      >
+                        {tpl.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveManga} className="space-y-5">
+                  <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6 items-start">
+                    {/* Dedicated Cover Upload & Live Preview Column */}
+                    <div
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const f = e.dataTransfer.files?.[0];
+                        if (f) void handleUploadCoverFile(f);
+                      }}
+                      className="rounded-2xl bg-[#07090F] border border-zinc-800 p-4 space-y-3"
+                    >
+                      <div className="text-xs font-bold text-blue-300">
+                        {tr('غلاف العمل (معاينة مباشرة)', 'Series Cover (Live Preview)')}
+                      </div>
+
+                      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800">
+                        <SafeImage
+                          src={coverUrl}
+                          alt={title || tr('معاينة الغلاف', 'Cover preview')}
+                          fallbackTitle={title || 'X-Manga'}
+                          className="w-full h-full object-cover"
+                        />
+                        {watermarkEnabled && (
+                          <span className="pointer-events-none select-none absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-display font-bold text-white/90">
+                            {watermarkText || 'X-Manga'}
+                          </span>
+                        )}
+                        {uploadingCover && (
+                          <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2 p-3">
+                            <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />
+                            <span className="text-xs font-bold text-white font-mono-num">
+                              {coverUploadPct}%
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <input
+                        ref={coverFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleCoverFileInput}
+                        className="hidden"
+                      />
+
+                      <button
+                        type="button"
+                        disabled={uploadingCover}
+                        onClick={() => coverFileInputRef.current?.click()}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+                      >
+                        <UploadCloud className="w-4 h-4" />
+                        <span>
+                          {uploadingCover
+                            ? tr(`جاري الرفع ${coverUploadPct}%`, `Uploading ${coverUploadPct}%`)
+                            : tr('رفع غلاف من الجهاز', 'Upload Cover Image')}
+                        </span>
+                      </button>
+
+                      {coverUploadError && (
+                        <p className="text-[11px] text-blue-300 leading-relaxed bg-[#101218] border border-blue-500/40 rounded-lg p-2">
+                          {coverUploadError}
+                        </p>
+                      )}
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-400">
+                          {tr('أو رابط الغلاف المباشر', 'Or direct cover URL')}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={BLUEPRINT_LIMITS.urlMax}
+                          value={coverUrl}
+                          onChange={(e) => setCoverUrl(e.target.value)}
+                          dir="ltr"
+                          className="w-full min-h-[38px] px-3 rounded-xl bg-[#101218] border border-zinc-800 focus:border-blue-500 focus:outline-none text-[11px] font-mono text-zinc-100"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {BUNDLED_COVER_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.url}
+                            type="button"
+                            onClick={() => setCoverUrl(opt.url)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer ${
+                              coverUrl === opt.url
+                                ? 'bg-blue-600 border-blue-500 text-white'
+                                : 'bg-[#101218] border-zinc-800 hover:border-blue-500/60 text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            {isArabic ? opt.label : COVER_LABEL_EN_MAP[opt.label] || opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Organized Anime / Manga Metadata Column */}
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-semibold text-zinc-300">
                         {tr('اسم العمل', 'Series Title')}
@@ -1740,7 +2154,7 @@ export function AdminDashboard({
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
                         placeholder={tr('مثال: كسوف الدم القرمزي', 'e.g. Crimson Blood Eclipse')}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 focus:border-rose-500 focus:outline-none text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -1754,7 +2168,7 @@ export function AdminDashboard({
                         value={author}
                         onChange={(e) => setAuthor(e.target.value)}
                         placeholder={tr('اسم المؤلف', 'Author name')}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 focus:border-rose-500 focus:outline-none text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -1767,7 +2181,7 @@ export function AdminDashboard({
                         value={studio}
                         onChange={(e) => setStudio(e.target.value)}
                         placeholder={tr('مثال: استوديو X-Manga', 'e.g. X-Manga Studio')}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 focus:border-rose-500 focus:outline-none text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                   </div>
@@ -1780,7 +2194,7 @@ export function AdminDashboard({
                       <select
                         value={workType}
                         onChange={(e) => setWorkType(e.target.value as WorkType)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       >
                         <option value="manga">{tr('مانغا', 'Manga')}</option>
                         <option value="manhwa">{tr('مانهوا', 'Manhwa')}</option>
@@ -1798,7 +2212,7 @@ export function AdminDashboard({
                         maxLength={BLUEPRINT_LIMITS.genreMax}
                         value={genre}
                         onChange={(e) => setGenre(e.target.value)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -1808,7 +2222,7 @@ export function AdminDashboard({
                       <select
                         value={status}
                         onChange={(e) => setStatus(e.target.value as MangaStatus)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       >
                         <option value="ongoing">{tr('مستمرة', 'Ongoing')}</option>
                         <option value="completed">{tr('مكتملة', 'Completed')}</option>
@@ -1826,7 +2240,7 @@ export function AdminDashboard({
                         required
                         value={releaseYear}
                         onChange={(e) => setReleaseYear(e.target.value)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-sm font-mono text-white"
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm font-mono text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -1836,7 +2250,7 @@ export function AdminDashboard({
                       <select
                         value={ageRating}
                         onChange={(e) => setAgeRating(e.target.value as AgeRating)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       >
                         <option value="all">{tr('للجميع', 'All Ages')}</option>
                         <option value="13+">+13</option>
@@ -1858,39 +2272,30 @@ export function AdminDashboard({
                       value={tagsText}
                       onChange={(e) => setTagsText(e.target.value)}
                       placeholder={tr('مثال: ساموراي، قتال، غموض، انتقام', 'e.g. Samurai, Action, Mystery')}
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer text-xs font-semibold text-zinc-200">
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#07090F] border border-zinc-800 cursor-pointer text-xs font-semibold text-zinc-200">
                       <input
                         type="checkbox"
                         checked={featured}
                         onChange={(e) => setFeatured(e.target.checked)}
-                        className="w-4 h-4 accent-rose-600 rounded"
+                        className="w-4 h-4 accent-blue-600 rounded"
                       />
                       <span>{tr('تثبيت في الواجهة الرئيسية', 'Pin to Hero Spotlight')}</span>
                     </label>
-                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer text-xs font-semibold text-zinc-200">
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#07090F] border border-zinc-800 cursor-pointer text-xs font-semibold text-zinc-200">
                       <input
                         type="checkbox"
                         checked={allowRatings}
                         onChange={(e) => setAllowRatings(e.target.checked)}
-                        className="w-4 h-4 accent-amber-500 rounded"
+                        className="w-4 h-4 accent-blue-600 rounded"
                       />
                       <span>{tr('تفعيل تقييم الـ 5 نجوم', 'Enable 5-Star Ratings')}</span>
                     </label>
-                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer text-xs font-semibold text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={allowComments}
-                        onChange={(e) => setAllowComments(e.target.checked)}
-                        className="w-4 h-4 accent-blue-600 rounded"
-                      />
-                      <span>{tr('السماح بتعليقات القراء', 'Allow Reader Comments')}</span>
-                    </label>
-                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer text-xs font-semibold text-blue-300">
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#07090F] border border-zinc-800 cursor-pointer text-xs font-semibold text-blue-300">
                       <input
                         type="checkbox"
                         checked={watermarkEnabled}
@@ -1899,6 +2304,10 @@ export function AdminDashboard({
                       />
                       <span>{tr('علامة مائية تلقائية', 'Auto Watermark')}</span>
                     </label>
+                    <div className="flex items-center gap-2 p-3 rounded-xl bg-[#07090F] border border-blue-500/30 text-xs font-bold text-blue-300">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>{tr('التعليقات مقفولة دائماً', 'Comments Permanently Locked')}</span>
+                    </div>
                   </div>
 
                   {watermarkEnabled && (
@@ -1915,79 +2324,86 @@ export function AdminDashboard({
                         value={watermarkText}
                         onChange={(e) => setWatermarkText(e.target.value)}
                         placeholder="X-Manga"
-                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                   )}
 
-                  <div className="space-y-2">
-                    <label className="text-xs font-semibold text-zinc-300">
-                      {tr('رابط الغلاف (أو اختر من الأغلفة الجاهزة)', 'Cover URL (or pick a bundled cover)')}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={BLUEPRINT_LIMITS.urlMax}
-                      value={coverUrl}
-                      onChange={(e) => setCoverUrl(e.target.value)}
-                      dir="ltr"
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 focus:border-rose-500 focus:outline-none text-xs font-mono text-zinc-100"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      {BUNDLED_COVER_OPTIONS.map((opt) => (
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-zinc-300">
+                          {tr('القصة / الوصف', 'Synopsis')}
+                        </label>
+                        <textarea
+                          required
+                          rows={4}
+                          maxLength={BLUEPRINT_LIMITS.synopsisMax}
+                          value={synopsis}
+                          onChange={(e) => setSynopsis(e.target.value)}
+                          placeholder={tr('نبذة مشوقة عن قصة المانغا أو الأنمي...', 'Engaging story summary...')}
+                          className="w-full p-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
                         <button
-                          key={opt.url}
-                          type="button"
-                          onClick={() => setCoverUrl(opt.url)}
-                          className={`px-3 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
-                            coverUrl === opt.url
-                              ? 'bg-rose-600/20 border-rose-500 text-rose-300'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                          }`}
+                          type="submit"
+                          disabled={savingManga || uploadingCover}
+                          className="inline-flex items-center gap-2 px-6 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/60 transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                         >
-                          {isArabic ? opt.label : COVER_LABEL_EN_MAP[opt.label] || opt.label}
+                          <Plus className="w-4 h-4" />
+                          <span>
+                            {savingManga
+                              ? tr('جاري الحفظ...', 'Saving...')
+                              : editingMangaId
+                              ? tr('حفظ التعديلات', 'Save Changes')
+                              : tr('نشر المانغا الآن', 'Publish Series Now')}
+                          </span>
                         </button>
-                      ))}
+                        {editingMangaId && !isSeedPreview && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const current = mangas.find((m) => m.id === editingMangaId);
+                              if (current) void openChapterManager(current);
+                            }}
+                            className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-blue-500/60 text-blue-300 hover:text-white text-sm font-bold transition-all cursor-pointer whitespace-nowrap"
+                          >
+                            <Layers className="w-4 h-4" />
+                            <span>{tr('إضافة فصول مانغا (40+)', 'Add Chapters (40+)')}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-zinc-300">
-                      {tr('القصة / الوصف', 'Synopsis')}
-                    </label>
-                    <textarea
-                      required
-                      rows={3}
-                      maxLength={BLUEPRINT_LIMITS.synopsisMax}
-                      value={synopsis}
-                      onChange={(e) => setSynopsis(e.target.value)}
-                      placeholder={tr('نبذة مشوقة عن قصة المانغا...', 'Engaging story summary...')}
-                      className="w-full p-3.5 rounded-xl bg-zinc-900 border border-zinc-700 focus:border-rose-500 focus:outline-none text-sm text-white"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={savingManga}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>
-                      {savingManga
-                        ? tr('جاري الحفظ...', 'Saving...')
-                        : editingMangaId
-                        ? tr('حفظ التعديلات', 'Save Changes')
-                        : tr('نشر المانغا الآن', 'Publish Series Now')}
-                    </span>
-                  </button>
                 </form>
               </div>
 
               {/* Existing Mangas List + Chapter Management */}
-              <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-4">
-                <h2 className="font-display text-lg font-bold text-white border-b border-zinc-800 pb-3">
-                  {tr('الأعمال المنشورة', 'Published Series')} ({isSeedPreview ? 0 : mangas.length})
-                </h2>
+              <div
+                ref={publishedSeriesRef}
+                className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+                  <h2 className="font-display text-lg font-bold text-white">
+                    {tr('الأعمال المنشورة', 'Published Series')} ({isSeedPreview ? 0 : mangas.length})
+                  </h2>
+                  <div className="relative w-full sm:w-64">
+                    <Search
+                      className={`w-4 h-4 text-zinc-500 absolute ${
+                        isArabic ? 'right-3' : 'left-3'
+                      } top-1/2 -translate-y-1/2 pointer-events-none`}
+                    />
+                    <input
+                      type="search"
+                      value={seriesSearch}
+                      onChange={(e) => setSeriesSearch(e.target.value)}
+                      placeholder={tr('بحث في الأعمال المنشورة...', 'Filter series...')}
+                      className={`w-full min-h-[38px] ${
+                        isArabic ? 'pr-9 pl-3' : 'pl-9 pr-3'
+                      } rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-xs text-white`}
+                    />
+                  </div>
+                </div>
 
                 {isSeedPreview ? (
                   <p className="text-sm text-zinc-400 py-4">
@@ -1996,9 +2412,13 @@ export function AdminDashboard({
                       'Database is currently empty. Use the publish starter button or create a new series above.'
                     )}
                   </p>
+                ) : filteredSeriesList.length === 0 ? (
+                  <p className="text-sm text-zinc-400 py-4">
+                    {tr('لا توجد أعمال مطابقة للبحث.', 'No matching series found.')}
+                  </p>
                 ) : (
                   <div className="divide-y divide-zinc-800">
-                    {mangas.map((rawM) => {
+                    {filteredSeriesList.map((rawM) => {
                       const m = localizeManga(rawM, lang);
                       return (
                         <div
@@ -2035,17 +2455,18 @@ export function AdminDashboard({
                             <button
                               type="button"
                               onClick={() => openChapterManager(rawM)}
-                              className="px-3.5 py-2 min-h-[38px] rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-100 cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-xs font-bold text-white transition-all cursor-pointer whitespace-nowrap"
                             >
-                              {tr('إدارة الفصول', 'Manage Chapters')}
+                              <Layers className="w-3.5 h-3.5" />
+                              <span>{tr('إضافة / إدارة الفصول', 'Add / Manage Chapters')}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => startEditManga(rawM)}
-                              className="p-2 min-w-[38px] min-h-[38px] rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white cursor-pointer"
+                              className="p-2 min-w-[38px] min-h-[38px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-200 hover:text-white transition-all cursor-pointer"
                               title={tr('تعديل', 'Edit')}
                             >
-                              <Edit3 className="w-4 h-4" />
+                              <Edit3 className="w-4 h-4 text-blue-400" />
                             </button>
                             {confirmDeleteMangaId === m.id ? (
                               <div className="inline-flex items-center gap-1.5">
@@ -2053,7 +2474,7 @@ export function AdminDashboard({
                                   type="button"
                                   disabled={deletingMangaId === m.id}
                                   onClick={() => handleDeleteManga(m.id)}
-                                  className="px-2.5 py-1.5 min-h-[38px] rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                                  className="px-3 py-1.5 min-h-[38px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-xs font-bold text-white transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                                 >
                                   {deletingMangaId === m.id
                                     ? tr('جاري الحذف...', 'Deleting...')
@@ -2062,7 +2483,7 @@ export function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteMangaId(null)}
-                                  className="px-2.5 py-1.5 min-h-[38px] rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-300 cursor-pointer"
+                                  className="px-3 py-1.5 min-h-[38px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-200 transition-all cursor-pointer whitespace-nowrap"
                                 >
                                   {tr('إلغاء', 'Cancel')}
                                 </button>
@@ -2071,7 +2492,7 @@ export function AdminDashboard({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteMangaId(m.id)}
-                                className="p-2 min-w-[38px] min-h-[38px] rounded-lg bg-zinc-900 hover:bg-rose-600/20 border border-zinc-700 hover:border-rose-500 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                                className="p-2 min-w-[38px] min-h-[38px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-zinc-300 hover:text-blue-300 transition-all cursor-pointer"
                                 title={tr('حذف', 'Delete')}
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -2089,23 +2510,49 @@ export function AdminDashboard({
               {selectedMangaForChapters && (
                 <div
                   ref={chapterManagerRef}
-                  className="bg-[#121216] border border-zinc-700 rounded-2xl p-5 sm:p-6 space-y-5"
+                  className="bg-[#101218] border border-blue-500/40 rounded-2xl p-5 sm:p-6 space-y-5"
                 >
-                  <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
                     <h3 className="font-display text-base font-bold text-white">
                       {tr('فصول:', 'Chapters:')}{' '}
                       {localizeManga(selectedMangaForChapters, lang).title}
                     </h3>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMangaForChapters(null)}
-                      className="text-xs text-zinc-400 hover:text-white cursor-pointer"
-                    >
-                      {tr('إغلاق', 'Close')}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextNum = Number(chapterNumber) || (chaptersList.length + 1);
+                          setChapterTitle(
+                            tr(`الفصل ${nextNum}: بداية المواجهة`, `Chapter ${nextNum}: New Confrontation`)
+                          );
+                          setScheduledPages([
+                            {
+                              uid: `sample_1_${Date.now()}`,
+                              url: BUNDLED_ARTWORK.sampleMangaPage,
+                              name: 'page_01.jpg',
+                            },
+                            {
+                              uid: `sample_2_${Date.now()}`,
+                              url: BUNDLED_ARTWORK.heroFeatured,
+                              name: 'page_02.jpg',
+                            },
+                          ]);
+                        }}
+                        className="px-3 py-1.5 min-h-[36px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-blue-500/50 text-xs font-bold text-blue-300 hover:text-white transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        {tr('تعبئة فصل جاهز', 'Fill Ready Chapter')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMangaForChapters(null)}
+                        className="px-3 py-1.5 min-h-[36px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        {tr('إغلاق', 'Close')}
+                      </button>
+                    </div>
                   </div>
 
-                  <form onSubmit={handleSaveChapter} className="space-y-4">
+                  <form onSubmit={handleSaveChapter} className="space-y-5">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-xs font-semibold text-zinc-300">
@@ -2118,7 +2565,7 @@ export function AdminDashboard({
                           required
                           value={chapterNumber}
                           onChange={(e) => setChapterNumber(e.target.value)}
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm font-mono text-white"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm font-mono text-white"
                         />
                       </div>
                       <div className="sm:col-span-2 space-y-1.5">
@@ -2132,40 +2579,38 @@ export function AdminDashboard({
                           value={chapterTitle}
                           onChange={(e) => setChapterTitle(e.target.value)}
                           placeholder={tr('مثال: المواجهة الحاسمة', 'e.g. The Final Clash')}
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                         />
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-zinc-300">
-                        {tr(
-                          'روابط صفحات الفصل (رابط واحد في كل سطر)',
-                          'Chapter page URLs (one URL per line)'
-                        )}
-                      </label>
-                      <textarea
-                        rows={4}
-                        required
-                        dir="ltr"
-                        value={chapterPagesText}
-                        onChange={(e) => setChapterPagesText(e.target.value)}
-                        className="w-full p-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-mono text-zinc-100"
-                      />
-                    </div>
+                    <ChapterPagesScheduler
+                      mangaId={selectedMangaForChapters.id}
+                      chapterKey={editingChapterId || `ch_${chapterNumber.replace(/[^0-9a-zA-Z_-]/g, '_') || 'new'}`}
+                      pages={scheduledPages}
+                      onChange={setScheduledPages}
+                      isArabic={isArabic}
+                      onNotify={showNotice}
+                    />
 
                     <button
                       type="submit"
                       disabled={savingChapter}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-2 px-6 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/60 transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                     >
                       <Plus className="w-4 h-4" />
                       <span>
                         {savingChapter
                           ? tr('جاري الحفظ...', 'Saving...')
                           : editingChapterId
-                          ? tr('حفظ تعديل الفصل', 'Save Chapter Changes')
-                          : tr('إضافة الفصل', 'Add Chapter')}
+                          ? tr(
+                              `حفظ تعديل الفصل (${scheduledPages.length} صفحة)`,
+                              `Save Chapter (${scheduledPages.length} pages)`
+                            )
+                          : tr(
+                              `نشر الفصل (${scheduledPages.length} صفحة)`,
+                              `Publish Chapter (${scheduledPages.length} pages)`
+                            )}
                       </span>
                     </button>
                   </form>
@@ -2185,11 +2630,14 @@ export function AdminDashboard({
                           key={ch.id}
                           className="py-2.5 flex items-center justify-between gap-3 text-sm"
                         >
-                          <div className="truncate flex items-center gap-2">
-                            <span className="font-mono-num text-rose-400 font-bold">
+                          <div className="truncate flex items-center gap-2.5">
+                            <span className="font-mono-num text-blue-400 font-bold">
                               #{ch.number}
                             </span>
-                            <span className="text-zinc-200">{ch.title}</span>
+                            <span className="text-zinc-200 truncate">{ch.title}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#07090F] border border-blue-500/30 font-mono-num text-[10px] font-bold text-blue-300 shrink-0">
+                              {ch.pages.length} {tr('صفحة', 'pages')}
+                            </span>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <button
@@ -2198,13 +2646,21 @@ export function AdminDashboard({
                                 setEditingChapterId(ch.id);
                                 setChapterNumber(String(ch.number));
                                 setChapterTitle(ch.title);
-                                setChapterPagesText(ch.pages.join('\n'));
+                                setScheduledPages(
+                                  ch.pages.map((url, idx) => ({
+                                    uid: `edit_${ch.id}_${idx}`,
+                                    url,
+                                    name:
+                                      url.split('?')[0].split('/').pop() ||
+                                      `page_${String(idx + 1).padStart(2, '0')}.jpg`,
+                                  }))
+                                );
                                 chapterManagerRef.current?.scrollIntoView({
                                   behavior: 'smooth',
                                   block: 'start',
                                 });
                               }}
-                              className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-300 cursor-pointer"
+                              className="px-3 py-1.5 min-h-[34px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-xs font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer"
                             >
                               {tr('تعديل', 'Edit')}
                             </button>
@@ -2213,14 +2669,14 @@ export function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteChapter(ch.id)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white cursor-pointer"
+                                  className="px-3 py-1.5 min-h-[34px] rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-xs font-bold text-white transition-all cursor-pointer"
                                 >
                                   {tr('تأكيد', 'Confirm')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteChapterId(null)}
-                                  className="px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-400 cursor-pointer"
+                                  className="px-3 py-1.5 min-h-[34px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/60 text-xs font-semibold text-zinc-300 transition-all cursor-pointer"
                                 >
                                   {tr('إلغاء', 'Cancel')}
                                 </button>
@@ -2229,7 +2685,7 @@ export function AdminDashboard({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteChapterId(ch.id)}
-                                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-rose-600/20 text-xs text-rose-400 cursor-pointer"
+                                className="px-3 py-1.5 min-h-[34px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-xs font-semibold text-blue-300 hover:text-white transition-all cursor-pointer"
                               >
                                 {tr('حذف', 'Delete')}
                               </button>
@@ -2246,7 +2702,7 @@ export function AdminDashboard({
 
           {/* 3. USER MANAGEMENT */}
           {section === 'users' && (
-            <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-white">
@@ -2264,7 +2720,7 @@ export function AdminDashboard({
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder={tr('بحث بالاسم أو البريد...', 'Search by name or email...')}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white w-full sm:w-64 focus:border-rose-500 focus:outline-none"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 text-sm text-white w-full sm:w-64 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
@@ -2298,7 +2754,7 @@ export function AdminDashboard({
                             <td className="py-3 px-4 text-xs font-mono text-zinc-300">{u.email}</td>
                             <td className="py-3 px-4 text-xs">
                               {isRoot ? (
-                                <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
+                                <span className="inline-flex items-center gap-1 text-blue-400 font-semibold">
                                   <ShieldCheck className="w-3.5 h-3.5" />
                                   {tr('المالك الحصري', 'Exclusive Owner')}
                                 </span>
@@ -2308,11 +2764,11 @@ export function AdminDashboard({
                             </td>
                             <td className="py-3 px-4 text-xs">
                               {u.status === 'active' ? (
-                                <span className="text-emerald-400 font-semibold">
+                                <span className="text-blue-400 font-semibold">
                                   {tr('نشط', 'Active')}
                                 </span>
                               ) : (
-                                <span className="text-rose-400 font-semibold">
+                                <span className="text-zinc-400 font-semibold">
                                   {tr('محظور', 'Banned')}
                                 </span>
                               )}
@@ -2326,10 +2782,10 @@ export function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={() => handleToggleUserBan(u)}
-                                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                  className={`px-3.5 py-1.5 min-h-[36px] rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                                     u.status === 'active'
-                                      ? 'bg-rose-600/15 border-rose-500/40 text-rose-300 hover:bg-rose-600 hover:text-white'
-                                      : 'bg-emerald-600/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600 hover:text-white'
+                                      ? 'bg-[#07090F] hover:bg-blue-950/60 border-blue-500/50 text-blue-300 hover:text-white'
+                                      : 'bg-blue-600 hover:bg-blue-500 border-blue-500 text-white'
                                   }`}
                                 >
                                   {u.status === 'active' ? tr('حظر', 'Ban') : tr('فك الحظر', 'Unban')}
@@ -2349,7 +2805,7 @@ export function AdminDashboard({
           {/* 4. FULL CONTROL OVER ALL BUTTONS */}
           {section === 'buttons' && (
             <div className="space-y-6">
-              <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                   <div>
                     <h2 className="font-display text-lg font-bold text-white">
@@ -2357,7 +2813,7 @@ export function AdminDashboard({
                     </h2>
                     <p className="text-xs text-zinc-400 mt-0.5">
                       {tr(
-                        'أظهر أو أخفِ أو غيّر نصوص جميع أزرار فيسبوك التفاعلية وأزرار البطل ونظام النجوم.',
+                        'أظهر أو أخفِ أو غيّر نصوص جميع أزرار التفاعل وأزرار البطل ونظام النجوم.',
                         'Show, hide, or customize labels for interactive buttons, hero CTAs, and 5-star ratings.'
                       )}
                     </p>
@@ -2367,9 +2823,9 @@ export function AdminDashboard({
                     onClick={() =>
                       setBtnForm({ ...DEFAULT_BUTTON_SETTINGS, updatedBy: userProfile.uid })
                     }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-300 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-[#07090F] hover:bg-blue-950/60 border border-zinc-800 hover:border-blue-500/70 text-xs font-semibold text-zinc-100 hover:text-white transition-all cursor-pointer whitespace-nowrap"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 text-blue-400" />
                     <span>{tr('استعادة الافتراضي', 'Restore Defaults')}</span>
                   </button>
                 </div>
@@ -2377,9 +2833,9 @@ export function AdminDashboard({
                 <form onSubmit={handleSaveButtonSettings} className="space-y-6">
                   {/* Action Bar Buttons Control */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+                    <div className="p-4 rounded-xl bg-[#07090F] border border-zinc-800 space-y-3">
                       <label className="flex items-center justify-between text-xs font-bold text-white cursor-pointer">
-                        <span>{tr('1. زر الإعجاب والتفاعل (فيسبوك)', '1. Like & Reactions Button')}</span>
+                        <span>{tr('1. زر الإعجاب والتفاعل', '1. Like & Reactions Button')}</span>
                         <input
                           type="checkbox"
                           checked={btnForm.showLikeBtn}
@@ -2397,11 +2853,11 @@ export function AdminDashboard({
                         onChange={(e) =>
                           setBtnForm((p) => ({ ...p, likeBtnLabel: e.target.value }))
                         }
-                        className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
 
-                    <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+                    <div className="p-4 rounded-xl bg-[#07090F] border border-zinc-800 space-y-3">
                       <label className="flex items-center justify-between text-xs font-bold text-white cursor-pointer">
                         <span>{tr('2. زر التعليقات', '2. Comments Button')}</span>
                         <input
@@ -2421,11 +2877,11 @@ export function AdminDashboard({
                         onChange={(e) =>
                           setBtnForm((p) => ({ ...p, commentBtnLabel: e.target.value }))
                         }
-                        className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
 
-                    <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+                    <div className="p-4 rounded-xl bg-[#07090F] border border-zinc-800 space-y-3">
                       <label className="flex items-center justify-between text-xs font-bold text-white cursor-pointer">
                         <span>{tr('3. زر الحفظ / المفضلة', '3. Save / Bookmark Button')}</span>
                         <input
@@ -2434,7 +2890,7 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setBtnForm((p) => ({ ...p, showBookmarkBtn: e.target.checked }))
                           }
-                          className="w-4 h-4 accent-rose-600 rounded"
+                          className="w-4 h-4 accent-blue-600 rounded"
                         />
                       </label>
                       <input
@@ -2445,11 +2901,11 @@ export function AdminDashboard({
                         onChange={(e) =>
                           setBtnForm((p) => ({ ...p, bookmarkBtnLabel: e.target.value }))
                         }
-                        className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
 
-                    <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+                    <div className="p-4 rounded-xl bg-[#07090F] border border-zinc-800 space-y-3">
                       <label className="flex items-center justify-between text-xs font-bold text-white cursor-pointer">
                         <span>{tr('4. زر القراءة / المشاركة', '4. Read / Share Button')}</span>
                         <input
@@ -2458,7 +2914,7 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setBtnForm((p) => ({ ...p, showReadShareBtn: e.target.checked }))
                           }
-                          className="w-4 h-4 accent-rose-600 rounded"
+                          className="w-4 h-4 accent-blue-600 rounded"
                         />
                       </label>
                       <div className="grid grid-cols-2 gap-2">
@@ -2471,7 +2927,7 @@ export function AdminDashboard({
                             setBtnForm((p) => ({ ...p, readBtnLabel: e.target.value }))
                           }
                           placeholder={tr('نص زر القراءة', 'Read button label')}
-                          className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-sm text-white"
+                          className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-blue-500 focus:outline-none text-sm text-white"
                         />
                         <input
                           type="text"
@@ -2482,7 +2938,7 @@ export function AdminDashboard({
                             setBtnForm((p) => ({ ...p, shareBtnLabel: e.target.value }))
                           }
                           placeholder={tr('نص زر المشاركة', 'Share button label')}
-                          className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-sm text-white"
+                          className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-blue-500 focus:outline-none text-sm text-white"
                         />
                       </div>
                     </div>
@@ -2502,7 +2958,7 @@ export function AdminDashboard({
                         onChange={(e) =>
                           setBtnForm((p) => ({ ...p, heroReadBtnLabel: e.target.value }))
                         }
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -2517,11 +2973,11 @@ export function AdminDashboard({
                         onChange={(e) =>
                           setBtnForm((p) => ({ ...p, heroDetailsBtnLabel: e.target.value }))
                         }
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-700 text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm text-white"
                       />
                     </div>
                     <div className="flex items-end">
-                      <label className="w-full flex items-center justify-between gap-2 p-3 min-h-[42px] rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer text-xs font-bold text-amber-300">
+                      <label className="w-full flex items-center justify-between gap-2 p-3 min-h-[42px] rounded-xl bg-[#07090F] border border-zinc-800 cursor-pointer text-xs font-bold text-blue-300">
                         <span>{tr('عرض نظام تقييم الـ 5 نجوم', 'Show 5-Star Rating System')}</span>
                         <input
                           type="checkbox"
@@ -2529,7 +2985,7 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setBtnForm((p) => ({ ...p, showRatings: e.target.checked }))
                           }
-                          className="w-4 h-4 accent-amber-500 rounded"
+                          className="w-4 h-4 accent-blue-600 rounded"
                         />
                       </label>
                     </div>
@@ -2538,7 +2994,7 @@ export function AdminDashboard({
                   <button
                     type="submit"
                     disabled={savingButtons}
-                    className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/60 transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
@@ -2551,7 +3007,7 @@ export function AdminDashboard({
               </div>
 
               {/* Live Preview of Facebook Action Bar */}
-              <div className="bg-[#121216] border border-zinc-800 rounded-2xl overflow-hidden">
+              <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl overflow-hidden">
                 <div className="px-4 py-3 text-xs font-semibold text-zinc-400">
                   {tr('معاينة مباشرة لشريط الأزرار التفاعلي:', 'Live Preview of Action Bar:')}
                 </div>
@@ -2573,7 +3029,7 @@ export function AdminDashboard({
           {/* 5. LONG AD URL INPUT -> 4 ORGANIZED BOTTOM BUTTONS */}
           {section === 'ads' && (
             <div className="space-y-6">
-              <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="bg-[#101218] border border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                   <div>
                     <h2 className="font-display text-lg font-bold text-white">
@@ -2594,7 +3050,7 @@ export function AdminDashboard({
                       type="checkbox"
                       checked={adForm.enabled}
                       onChange={(e) => setAdForm((prev) => ({ ...prev, enabled: e.target.checked }))}
-                      className="w-4 h-4 accent-rose-600 rounded"
+                      className="w-4 h-4 accent-blue-600 rounded"
                     />
                     <span>{tr('تفعيل شريط الإعلان', 'Enable Ad Bar')}</span>
                   </label>
@@ -2615,7 +3071,7 @@ export function AdminDashboard({
                         setAdForm((prev) => ({ ...prev, primaryAdUrl: e.target.value }))
                       }
                       placeholder="https://your-sponsor-link.com/campaign?ref=xmanga"
-                      className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-zinc-950 border border-zinc-700 focus:border-rose-500 focus:outline-none text-sm font-mono text-zinc-100 placeholder:text-zinc-600"
+                      className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-[#07090F] border border-zinc-800 focus:border-blue-500 focus:outline-none text-sm font-mono text-zinc-100 placeholder:text-zinc-600"
                     />
                     <p className="text-xs text-zinc-400">
                       {tr(
@@ -2636,9 +3092,9 @@ export function AdminDashboard({
                     ).map((slot) => (
                       <div
                         key={slot.idx}
-                        className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3"
+                        className="p-4 rounded-xl bg-[#07090F] border border-zinc-800 space-y-3"
                       >
-                        <div className="text-xs font-bold text-zinc-300">
+                        <div className="text-xs font-bold text-blue-300">
                           {tr(`الزر رقم ${slot.idx}`, `Button #${slot.idx}`)}
                         </div>
                         <input
@@ -2650,7 +3106,7 @@ export function AdminDashboard({
                             setAdForm((prev) => ({ ...prev, [slot.labelKey]: e.target.value }))
                           }
                           placeholder={tr(`عنوان الزر ${slot.idx}`, `Button ${slot.idx} Label`)}
-                          className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-sm text-white"
+                          className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-blue-500 focus:outline-none text-sm text-white"
                         />
                         <input
                           type="url"
@@ -2664,7 +3120,7 @@ export function AdminDashboard({
                             'رابط مخصص (اختياري — يعتمد الرابط الرئيسي إذا ترك فارغاً)',
                             'Custom URL (optional — uses primary URL if left empty)'
                           )}
-                          className="w-full min-h-[38px] px-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 placeholder:text-zinc-600"
+                          className="w-full min-h-[38px] px-3 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-blue-500 focus:outline-none text-xs font-mono text-zinc-300 placeholder:text-zinc-600"
                         />
                       </div>
                     ))}
@@ -2673,7 +3129,7 @@ export function AdminDashboard({
                   <button
                     type="submit"
                     disabled={savingAds}
-                    className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-blue-500 text-white text-sm font-bold shadow-sm shadow-blue-950/60 transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
